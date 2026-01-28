@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "130210770752",
+    "project_id": "satyam-nursery-and-traders",
+    "storage_bucket": "satyam-nursery-and-traders.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:130210770752:android:b251fd8b4b8705087694a5",
+        "android_client_info": {
+          "package_name": "com.example.satyam_nursery_and_traders"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "130210770752-rh35e70q6382bikr3ulpfufl561m324g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.satyam_nursery_and_traders",
+            "certificate_hash": "3f6553b2dd021c68ce5605bd6c888b1970b806bb"
+          }
+        },
+        {
+          "client_id": "130210770752-47i56cj9rosp10dnbt6dra4b0oosremm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBPERS_foynQLJSaep5JLNFUvNECWQg6tY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "130210770752-47i56cj9rosp10dnbt6dra4b0oosremm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
