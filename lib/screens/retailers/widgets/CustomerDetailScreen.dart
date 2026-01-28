@@ -1,210 +1,140 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
+import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
+import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/customer_profile_screen.dart';
-import 'package:satyam_nursery_and_traders/screens/retailers/widgets/date_picker_sheet.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/entry_detail_screen.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:telephony/telephony.dart';
+import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart'; // IMPORT THIS
 import 'dart:io';
-import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
-import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
-import 'package:satyam_nursery_and_traders/screens/retailers/services/background_sms_service.dart';
-
 
 class CustomerDetailScreen extends StatefulWidget {
-  final String name;
-  final String imagePath;
-  final String amount;
+  final RetailerModel retailer;
 
-  const CustomerDetailScreen({
-    super.key,
-    required this.name,
-    this.imagePath = "",
-    this.amount = "-456",
-  });
+  const CustomerDetailScreen({super.key, required this.retailer});
 
   @override
   State<CustomerDetailScreen> createState() => _CustomerDetailScreenState();
 }
 
 class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
-  // Mock data for the transaction list to match your image
   final Telephony telephony = Telephony.instance;
-  DateTime? _reminderDate;
 
-  final List<Map<String, dynamic>> transactions = [
-    {
-      "date": "15 Jan 26",
-      "time": "11:30 AM",
-      "balance": "45754",
-      "ref": "AC-1214",
-      "got": 50000, // Amount you received
-      "gave": 0,
-      "isGot": true,
-    },
-    {
-      "date": "03 Jan 26",
-      "time": "11:50 AM",
-      "balance": "3,39,857",
-      "ref": "AC-1214",
-      "got": 30000,
-      "gave": 0,
-      "isGot": true,
-    },
-    {
-      "date": "22 Dec 25",
-      "time": "05:13 PM",
-      "balance": "3,69,857",
-      "ref": "Bill No. 2300",
-      "details": "Cash\n8/247",
-      "got": 0,
-      "gave": 80456,
-      "isGot": true,
-    },
-  ];
-
-  Future<void> _callNumberDirectly(String phoneNumber) async {
-    if (phoneNumber.isNotEmpty) {
-      bool? res = await FlutterPhoneDirectCaller.callNumber(phoneNumber);
-      if (res == null || !res) {
-        print("Could not initiate call");
-      }
-    }
+  // 1. DIRECT CALL FUNCTION (Updated)
+  void _makePhoneCall(String phoneNumber) async {
+    // This connects the call immediately without opening the dial pad
+    await FlutterPhoneDirectCaller.callNumber(phoneNumber);
   }
 
-  Future<void> _sendWhatsApp(String phoneNumber) async {
-    String message = "Hello, here is a reminder about your balance.";
-    String url;
-    if (Platform.isAndroid) {
-      url =
-          "whatsapp://send?phone=$phoneNumber&text=${Uri.encodeComponent(message)}";
-    } else {
-      url = "https://wa.me/$phoneNumber?text=${Uri.encodeComponent(message)}";
-    }
-    try {
-      if (await canLaunchUrl(Uri.parse(url))) {
-        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
-      } else {
-        final webUrl =
-            "https://wa.me/$phoneNumber?text=${Uri.encodeComponent(message)}";
-        if (await canLaunchUrl(Uri.parse(webUrl))) {
-          await launchUrl(
-            Uri.parse(webUrl),
-            mode: LaunchMode.externalApplication,
-          );
-        } else {
-          throw 'Could not launch WhatsApp';
-        }
-      }
-    } catch (e) {
+  // 2. WHATSAPP FUNCTION
+  void _sendWhatsAppReminder() async {
+    if (widget.retailer.balance <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text("WhatsApp not installed or could not launch."),
-        ),
+        const SnackBar(content: Text("No payment pending to remind!")),
       );
-    }
-  }
-
-  void _scheduleSmsReminder(DateTime date) async {
-    DateTime scheduledTime = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      10,
-      0,
-    );
-
-
-    if (scheduledTime.isBefore(DateTime.now())) {
-      scheduledTime = scheduledTime.add(const Duration(days: 1));
+      return;
     }
 
-    // 2. Schedule the Alarm
-    await AndroidAlarmManager.oneShotAt(
-      scheduledTime,
-      // Use a unique ID for each customer if possible (e.g., convert phone to int)
-      // For now, we use a random ID or 1
-      1,
-      sendScheduledSms , // The function from Step 3
-      exact: true,
-      wakeup: true, // Wake up the phone if screen is off
-    );
+    String phone = widget.retailer.phone;
+    String name = widget.retailer.name;
+    String amount = widget.retailer.balance.toStringAsFixed(0);
+    String message = "Hello $name, Greetings from Satyam Nursery. Your pending balance is ₹ $amount. Please pay at your earliest convenience.";
 
-    print("📅 SMS Scheduled for: $scheduledTime");
-  }
+    String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
+    if (!cleanPhone.startsWith('91')) {
+      cleanPhone = '91$cleanPhone';
+    }
 
-  void _sendBackgroundSMS(String phoneNumber) async {
+    Uri whatsappUrl;
+    if (Platform.isAndroid) {
+      whatsappUrl = Uri.parse("whatsapp://send?phone=$cleanPhone&text=${Uri.encodeComponent(message)}");
+    } else {
+      whatsappUrl = Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encodeComponent(message)}");
+    }
+
     try {
-      bool? permissionsGranted = await telephony.requestPhoneAndSmsPermissions;
-
-      if (permissionsGranted == true) {
-        telephony.sendSms(
-          to: phoneNumber,
-          message: "Hello, here is a reminder about your balance.",
-          statusListener: (SendStatus status) {
-            if (status == SendStatus.SENT) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text("SMS Sent Successfully!")),
-              );
-            }
-          },
-        );
+      if (await canLaunchUrl(whatsappUrl)) {
+        await launchUrl(whatsappUrl);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("SMS permission not granted.")),
+          const SnackBar(content: Text("WhatsApp not installed or could not launch.")),
         );
       }
     } catch (e) {
-      // Handle error (e.g., on devices without SIM)
-      print("Error sending SMS: $e");
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("Failed to send SMS.")));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
+    }
+  }
+
+  // 3. SMS FUNCTION
+  void _sendBackgroundSms() async {
+    if (widget.retailer.balance <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("No payment pending to remind!")),
+      );
+      return;
+    }
+
+    bool? permissionsGranted = await telephony.requestPhoneAndSmsPermissions;
+    if (permissionsGranted != true) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("SMS Permission Denied")));
+      return;
+    }
+
+    String amount = widget.retailer.balance.toStringAsFixed(0);
+    String name = widget.retailer.name;
+    String message = "Hello $name, Greetings from Satyam Nursery. Your pending balance is Rs. $amount. Please pay soon.";
+
+    try {
+      await telephony.sendSms(
+        to: widget.retailer.phone,
+        message: message,
+        isMultipart: true,
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("SMS Sent Successfully!"), backgroundColor: Colors.green),
+      );
+    } catch (e) {
+      final Uri smsLaunchUri = Uri(
+        scheme: 'sms',
+        path: widget.retailer.phone,
+        queryParameters: <String, String>{'body': message},
+      );
+      if (await canLaunchUrl(smsLaunchUri)) await launchUrl(smsLaunchUri);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // Get the initials for the avatar if image is missing
-    String initials = widget.name.isNotEmpty ? widget.name[0] : "C";
-    if (widget.name.contains(" ")) {
-      var parts = widget.name.split(" ");
-      if (parts.length > 1) initials = "${parts[0][0]}${parts[1][0]}";
-    }
+    final dbService = Provider.of<DatabaseService>(context, listen: false);
 
     return Scaffold(
       backgroundColor: Colors.grey[100],
       appBar: AppBar(
         backgroundColor: Colors.blue[900],
+        elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
         titleSpacing: 0,
-        title: GestureDetector(
+        title: InkWell(
           onTap: () {
-            // Navigate to the new Profile Screen
             Navigator.push(
               context,
-              MaterialPageRoute(
-                builder: (context) => CustomerProfileScreen(
-                  name: widget.name,
-                  phoneNumber: "9876543210",
-                ),
-              ),
+              MaterialPageRoute(builder: (context) => CustomerProfileScreen(retailer: widget.retailer)),
             );
           },
           child: Row(
             children: [
               CircleAvatar(
-                radius: 20,
+                radius: 18,
                 backgroundColor: Colors.white,
                 child: Text(
-                  // Logic to get initials (e.g., taking first letter)
-                  widget.name.isNotEmpty ? widget.name[0].toUpperCase() : "?",
-                  style: TextStyle(
-                    color: Colors.blue[900],
-                    fontWeight: FontWeight.bold,
-                  ),
+                  widget.retailer.name.isNotEmpty ? widget.retailer.name[0].toUpperCase() : "C",
+                  style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold),
                 ),
               ),
               const SizedBox(width: 10),
@@ -213,18 +143,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.name,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+                      widget.retailer.name,
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                       overflow: TextOverflow.ellipsis,
                     ),
-                    const Text(
-                      "View settings",
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
+                    const Text("View settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
                   ],
                 ),
               ),
@@ -233,133 +156,59 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.phone, color: Colors.white),
-            onPressed: () {
-              _callNumberDirectly("7061870817");
-            },
+            icon: const Icon(Icons.call, color: Colors.white),
+            onPressed: () => _makePhoneCall(widget.retailer.phone),
           ),
         ],
-        elevation: 0,
       ),
       body: Column(
         children: [
-          // 1. Top Section (Blue Background + Summary Card)
+          // --- TOP SUMMARY ---
           Container(
             color: Colors.blue[900],
-            padding: EdgeInsets.only(left: 16, right: 16, bottom: 20),
-            child: Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(16.0),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(widget.retailer.balance >= 0 ? "You will get" : "You will give",
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                      Text(
+                        "₹ ${widget.retailer.balance.abs().toStringAsFixed(0)}",
+                        style: TextStyle(
+                            fontSize: 22, fontWeight: FontWeight.bold,
+                            color: widget.retailer.balance >= 0 ? Colors.red : Colors.green),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  InkWell(
+                    onTap: () async {
+                      DateTime? picked = await showDatePicker(
+                          context: context, initialDate: DateTime.now(), firstDate: DateTime.now(), lastDate: DateTime(2100));
+                      if (picked != null) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Reminder set for ${DateFormat('dd MMM').format(picked)}")));
+                      }
+                    },
+                    child: Row(
                       children: [
-                        Text(
-                          (widget.amount.startsWith('-'))
-                              ? "You will give"
-                              : "You will get",
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        Text(
-                          (widget.amount.startsWith('-'))
-                              ? "₹ ${widget.amount.substring(1)}"
-                              : "₹ ${widget.amount}",
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: (widget.amount.startsWith('-'))
-                                ? Colors.green
-                                : Colors.red,
-                          ),
-                        ),
+                        const Icon(Icons.calendar_today, size: 16, color: Colors.blue),
+                        const SizedBox(width: 8),
+                        const Expanded(child: Text("Set collection reminder", style: TextStyle(color: Colors.black54))),
+                        Text("SET DATE", style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold, fontSize: 12)),
                       ],
                     ),
-                    const SizedBox(height: 12),
-                    const Divider(height: 1),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              // Change Icon color if date is set
-                              Icon(
-                                Icons.calendar_today,
-                                size: 16,
-                                color: _reminderDate == null ? Colors.black54 : Colors.blue[900],
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  // CONDITIONAL TEXT LOGIC:
-                                  _reminderDate == null
-                                      ? "Set collection reminder"
-                                      : "Due on: ${_reminderDate!.day}/${_reminderDate!.month}/${_reminderDate!.year}",
-                                  style: TextStyle(
-                                    // Make text darker/bolder if a date is set
-                                    color: _reminderDate == null ? Colors.black54 : Colors.black87,
-                                    fontWeight: _reminderDate == null ? FontWeight.normal : FontWeight.w600,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        TextButton(
-                          onPressed: () {
-                            showDateSelectionSheet(
-                              context: context,
-                              name: widget.name,
-                              currentDate: _reminderDate,
-                              onDateSelected: (DateTime? selectedDate) {
-                                setState(() {
-                                  _reminderDate = selectedDate;
-                                });
-
-                                // --- NEW LOGIC ADDED HERE ---
-                                if (selectedDate != null) {
-                                  // 1. If a date is chosen, schedule the SMS
-                                  _scheduleSmsReminder(selectedDate);
-
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text("Auto-SMS scheduled for ${selectedDate.toString().split(' ')[0]}")),
-                                  );
-                                } else {
-                                  // 2. If date is null (removed), cancel the alarm
-                                  // Note: Use the same ID (1) you used in _scheduleSmsReminder
-                                  AndroidAlarmManager.cancel(1);
-
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text("Reminder and Auto-SMS removed")),
-                                  );
-                                }
-                                // ---------------------------
-                              },
-                            );
-                          },
-                          child: Text(_reminderDate == null ? "SET DATE" : "CHANGE"),
-                        )
-                      ],
-                    )
-                  ],
-                ),
+                  )
+                ],
               ),
             ),
           ),
 
-          // 2. Action Buttons (Report, Reminder, SMS)
+          // --- ACTION BUTTONS ---
           Container(
             color: Colors.white,
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -367,229 +216,185 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 _buildActionIcon(Icons.picture_as_pdf, "Report", () {}),
-                _buildActionIcon(Icons.facebook, "Reminder", () {
-                  String cleanNumber = "917061870817";
-                  _sendWhatsApp(cleanNumber);
-                }),
-                _buildActionIcon(Icons.sms_outlined, "SMS", () {
-                  _sendBackgroundSMS("7061870817");
-                }),
+                _buildActionIcon(Icons.facebook , "WhatsApp", _sendWhatsAppReminder),
+                _buildActionIcon(Icons.sms, "SMS", _sendBackgroundSms),
               ],
             ),
           ),
+          const SizedBox(height: 8),
 
-          const SizedBox(height: 10),
-
-          // 3. List Headers
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8),
-            child: Row(
-              children: const [
-                Expanded(
-                  flex: 4,
-                  child: Text(
-                    "ENTRIES",
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    "YOU GAVE",
-                    textAlign: TextAlign.right,
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    "YOU GOT",
-                    textAlign: TextAlign.right,
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // 4. Transaction List
+          // --- TRANSACTION LIST ---
           Expanded(
-            child: ListView.builder(
-              itemCount: transactions.length,
-              itemBuilder: (context, index) {
-                final item = transactions[index];
-                return Container(
-                  color: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 12,
-                    horizontal: 16,
-                  ),
-                  margin: const EdgeInsets.only(bottom: 1), // Separator line
-                  child: InkWell(
-                    onTap: () {
-                      // Determine if it is Credit ("You got") or Debit ("You gave")
-                      bool isCredit = item['got']!=0;
-                      String amount = isCredit ? item['got'].toString() : item['gave'].toString();
+            child: StreamBuilder<List<TransactionModel>>(
+              stream: dbService.getTransactions(widget.retailer.id),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) return Center(child: Text("Error: ${snapshot.error}", style: const TextStyle(color: Colors.red)));
+                if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
 
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => EntryDetailScreen(
-                            customerName: widget.name, // Pass widget.name here
-                            date: item['date'],
-                            time: item['time'],
-                            balance: item['balance'],
-                            billNumber: item['ref'],
-                            details: item['details'] ?? "Cash", // Fallback if details missing
-                            amount: amount,
-                            isCredit: isCredit,
+                final transactions = snapshot.data ?? [];
+                if (transactions.isEmpty) return const Center(child: Text("No entries yet."));
+
+                double runningBal = widget.retailer.balance;
+
+                return ListView.builder(
+                  itemCount: transactions.length,
+                  itemBuilder: (context, index) {
+                    final item = transactions[index];
+                    double currentRowBal = runningBal;
+
+                    if (item.isCredit) runningBal += item.amount;
+                    else runningBal -= item.amount;
+
+                    bool showHeader = false;
+                    if (index == 0) {
+                      showHeader = true;
+                    } else {
+                      final prevDate = transactions[index - 1].date;
+                      if (!DateUtils.isSameDay(prevDate, item.date)) showHeader = true;
+                    }
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (showHeader)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                            child: Center(
+                                child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                    decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(12)),
+                                    child: Text(DateFormat('dd MMM yy').format(item.date),
+                                        style: const TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.bold)))),
                           ),
-                        ),
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8.0), // Add padding for touch target
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          // Left Side: Date & Details
-                          Expanded(
-                            flex: 4,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                        InkWell(
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (context) => EntryDetailScreen(transaction: item, customerName: widget.retailer.name)));
+                          },
+                          child: Container(
+                            color: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text(
-                                  "${item['date']} • ${item['time']}",
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.black54,
-                                  ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                                    const SizedBox(height: 4),
+                                    Text("Bal. ₹ ${currentRowBal.toStringAsFixed(0)}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                    const SizedBox(height: 4),
+                                    Text(item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details, style: const TextStyle(fontSize: 14, color: Colors.black54)),
+                                  ],
                                 ),
-                                const SizedBox(height: 4),
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: Colors.grey[200],
+                                    color: item.isCredit ? Colors.green[50] : Colors.red[50],
                                     borderRadius: BorderRadius.circular(4),
                                   ),
-                                  child: Text(
-                                    "Bal. ₹ ${item['balance']}",
-                                    style: TextStyle(fontSize: 11, color: Colors.grey[700]),
-                                  ),
+                                  child: Text("₹ ${item.amount.toStringAsFixed(0)}",
+                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? Colors.green[800] : Colors.red[800])),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  item['ref'],
-                                  style: const TextStyle(fontSize: 14, color: Colors.black87),
-                                ),
-                                if (item.containsKey('details')) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    item['details'],
-                                    style: const TextStyle(fontSize: 12, color: Colors.black45),
-                                  ),
-                                ],
                               ],
                             ),
                           ),
-
-                          // Middle: You Gave (Red)
-                          Expanded(
-                            flex: 3,
-                            child: item['gave'].toString().isNotEmpty
-                                ? Text(
-                              "₹ ${item['gave']}",
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-                            )
-                                : const SizedBox(),
-                          ),
-
-                          // Right: You Got (Green)
-                          Expanded(
-                            flex: 3,
-                            child: item['got'].toString().isNotEmpty
-                                ? Text(
-                              "₹ ${item['got']}",
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold),
-                            )
-                                : const SizedBox(),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                        ),
+                        Divider(height: 1, color: Colors.grey[200]),
+                      ],
+                    );
+                  },
                 );
               },
             ),
           ),
-        ],
-      ),
 
-      // 5. Bottom Navigation Buttons
-      bottomNavigationBar: Container(
-        color: Colors.white,
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            Expanded(
-              child: ElevatedButton(
-                onPressed: () {},
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red[700],
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
+          // --- BOTTOM BUTTONS ---
+          Container(
+            padding: const EdgeInsets.all(12),
+            color: Colors.white,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFFD32F2F),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                    onPressed: () => _showAddEntryDialog(context, dbService, false),
+                    child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                   ),
                 ),
-                child: const Text(
-                  "YOU GAVE ₹",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF388E3C),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                    onPressed: () => _showAddEntryDialog(context, dbService, true),
+                    child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                   ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: ElevatedButton(
-                onPressed: () {},
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green[700],
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-                child: const Text(
-                  "YOU GOT ₹",
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+          )
+        ],
       ),
     );
   }
 
-  // Helper widget for the top actions (PDF, Whatsapp, SMS)
   Widget _buildActionIcon(IconData icon, String label, VoidCallback onTap) {
     return InkWell(
-      // Wrap in InkWell for clickability
       onTap: onTap,
       child: Column(
         children: [
           Icon(icon, color: Colors.grey[700], size: 24),
           const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: Colors.grey[700], fontSize: 12)),
+          Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+        ],
+      ),
+    );
+  }
+
+  void _showAddEntryDialog(BuildContext context, DatabaseService db, bool isCredit) {
+    final amountCtrl = TextEditingController();
+    final detailsCtrl = TextEditingController();
+    final billCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isCredit ? "You Received Payment" : "You Gave Items"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: amountCtrl, keyboardType: TextInputType.number, autofocus: true, decoration: const InputDecoration(labelText: "Amount (₹)")),
+              const SizedBox(height: 10),
+              TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: "Details")),
+              const SizedBox(height: 10),
+              TextField(controller: billCtrl, decoration: const InputDecoration(labelText: "Bill No.")),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
+            onPressed: () async {
+              if (amountCtrl.text.isNotEmpty) {
+                await db.addTransaction(
+                    retailerId: widget.retailer.id,
+                    retailerName: widget.retailer.name,
+                    amount: double.parse(amountCtrl.text),
+                    isCredit: isCredit,
+                    details: detailsCtrl.text,
+                    billNumber: billCtrl.text);
+                Navigator.pop(ctx);
+              }
+            },
+            child: const Text("Save", style: TextStyle(color: Colors.white)),
+          )
         ],
       ),
     );

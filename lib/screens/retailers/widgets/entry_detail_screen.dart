@@ -1,303 +1,99 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
+import 'package:satyam_nursery_and_traders/services/database_service.dart';
+import 'package:intl/intl.dart';
 
 class EntryDetailScreen extends StatelessWidget {
+  final TransactionModel transaction;
   final String customerName;
-  final String date;
-  final String time;
-  final String balance;
-  final String billNumber; // 'ref' from your previous code
-  final String details;
-  final String amount;
-  final bool isCredit; // true if "You got" (Green), false if "You gave" (Red)
 
   const EntryDetailScreen({
-    Key? key,
+    super.key,
+    required this.transaction,
     required this.customerName,
-    required this.date,
-    required this.time,
-    required this.balance,
-    required this.billNumber,
-    required this.details,
-    required this.amount,
-    required this.isCredit,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
-    Color primaryColor = Colors.blue[900]!;
-    Color amountColor = isCredit ? Colors.green : Colors.red;
-    String typeLabel = isCredit ? "You got" : "You gave";
+    final dbService = Provider.of<DatabaseService>(context, listen: false);
+    Color color = transaction.isCredit ? Colors.green : Colors.red;
+    String typeLabel = transaction.isCredit ? "You got" : "You gave";
 
     return Scaffold(
       backgroundColor: Colors.grey[100],
-      appBar: AppBar(
-        backgroundColor: primaryColor,
-        title: const Text("Entry Details", style: TextStyle(color: Colors.white)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        elevation: 0,
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                children: [
-                  // 1. MAIN CARD
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.grey.withOpacity(0.2),
-                          blurRadius: 4,
-                          spreadRadius: 1,
-                        )
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+      appBar: AppBar(title: const Text("Entry Details"), backgroundColor: Colors.blue[900]),
+      body: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20.0),
+                child: Column(
+                  children: [
+                    Text(customerName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 10),
+                    Text("₹ ${transaction.amount.toStringAsFixed(0)}", style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: color)),
+                    Text(typeLabel, style: const TextStyle(color: Colors.grey)),
+                    const Divider(height: 30),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        // Header: Name, Date, Amount
-                        Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 20,
-                                      backgroundColor: primaryColor,
-                                      child: Text(
-                                        customerName.isNotEmpty ? customerName[0].toUpperCase() : "?",
-                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-
-
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            customerName,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                                            // 3. IMPORTANT: Add overflow handling
-                                            overflow: TextOverflow.ellipsis,
-                                            maxLines: 1,
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            "$date • $time",
-                                            style: const TextStyle(color: Colors.grey, fontSize: 12),
-                                            overflow: TextOverflow.ellipsis,
-                                            maxLines: 1,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-
-                              // Add a small gap between name and amount so they don't touch
-                              const SizedBox(width: 8),
-
-                              // Right Side: Amount (Keeps its natural width)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Text(
-                                    "₹ $amount",
-                                    style: TextStyle(
-                                      color: amountColor,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 18,
-                                    ),
-                                  ),
-                                  Text(
-                                    typeLabel,
-                                    style: const TextStyle(color: Colors.grey, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 1),
-
-                        // Details Section
-                        Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text("Details", style: TextStyle(color: Colors.grey, fontSize: 12)),
-                              const SizedBox(height: 4),
-                              Text(details, style: const TextStyle(fontSize: 14)),
-                              const SizedBox(height: 20),
-
-                              const Text("Photo Attachments", style: TextStyle(color: Colors.grey, fontSize: 12)),
-                              const SizedBox(height: 8),
-                              // Placeholder for Image
-                              Container(
-                                height: 60,
-                                width: 60,
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: Colors.grey[300]!),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Icon(Icons.image, color: Colors.grey[400]),
-                              ),
-                              const SizedBox(height: 20),
-
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text("Bill Number", style: TextStyle(color: Colors.grey, fontSize: 12)),
-                                      const SizedBox(height: 4),
-                                      Text(billNumber, style: const TextStyle(fontSize: 14)),
-                                    ],
-                                  ),
-                                  TextButton(
-                                    onPressed: () {},
-                                    child: const Text("View Details"),
-                                  )
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              const Divider(),
-                              const SizedBox(height: 10),
-
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  const Text("Running Balance", style: TextStyle(fontWeight: FontWeight.bold)),
-                                  Text(
-                                    "₹ $balance",
-                                    style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-
-                              // Edit Button
-                              Center(
-                                child: TextButton.icon(
-                                  onPressed: () {},
-                                  icon: Icon(Icons.edit, size: 16, color: primaryColor),
-                                  label: Text("EDIT ENTRY", style: TextStyle(color: primaryColor, fontWeight: FontWeight.bold)),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        const Text("Date"),
+                        Text(DateFormat('dd MMM yyyy, hh:mm a').format(transaction.date)),
                       ],
                     ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // 2. SMS Status Card
-                  // Container(
-                  //   width: double.infinity,
-                  //   padding: const EdgeInsets.all(16),
-                  //   decoration: BoxDecoration(
-                  //     color: Colors.white,
-                  //     borderRadius: BorderRadius.circular(8),
-                  //   ),
-                  //   child: Column(
-                  //     crossAxisAlignment: CrossAxisAlignment.start,
-                  //     children: [
-                  //       Row(
-                  //         children: [
-                  //           const Icon(Icons.sms_failed_outlined, size: 16, color: Colors.black54),
-                  //           const SizedBox(width: 8),
-                  //           const Text("SMS disabled", style: TextStyle(fontWeight: FontWeight.bold)),
-                  //         ],
-                  //       ),
-                  //       const SizedBox(height: 8),
-                  //       Container(
-                  //         padding: const EdgeInsets.all(12),
-                  //         decoration: BoxDecoration(
-                  //           color: Colors.grey[100],
-                  //           borderRadius: BorderRadius.circular(4),
-                  //         ),
-                  //         child: Column(
-                  //           crossAxisAlignment: CrossAxisAlignment.start,
-                  //           children: [
-                  //             Text("$typeLabel: ₹ $amount"),
-                  //             Text("Balance: ₹ $balance"),
-                  //             const Text("https://khatabook.com/t/WtaciAVqD1", style: TextStyle(color: Colors.blue)),
-                  //           ],
-                  //         ),
-                  //       )
-                  //     ],
-                  //   ),
-                  // ),
-                ],
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text("Bill/Ref"),
+                        Text(transaction.billNumber.isEmpty ? "-" : transaction.billNumber),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+            const Spacer(),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Colors.red),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                ),
+                icon: const Icon(Icons.delete, color: Colors.red),
+                label: const Text("DELETE ENTRY", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                onPressed: () async {
+                  bool? confirm = await showDialog(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text("Delete Entry?"),
+                      content: const Text("This will revert the balance (if applicable)."),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")),
+                        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text("Delete", style: TextStyle(color: Colors.red))),
+                      ],
+                    ),
+                  );
 
-          // 3. Bottom Action Bar
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.cloud_done, size: 16, color: Colors.grey[600]),
-                    const SizedBox(width: 4),
-                    Text("Entry is backed up", style: TextStyle(color: Colors.grey[600], fontSize: 12)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () {},
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        label: const Text("DELETE", style: TextStyle(color: Colors.red)),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Colors.red),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {},
-                        icon: const Icon(Icons.share, color: Colors.white),
-                        label: const Text("SHARE", style: TextStyle(color: Colors.white)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryColor,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                  if (confirm == true) {
+                    await dbService.deleteTransaction(
+                        transaction.id,
+                        transaction.retailerId,
+                        transaction.amount,
+                        transaction.isCredit,
+                        transaction.isCertified // --- UPDATED: Pass isCertified
+                    );
+                    Navigator.pop(context);
+                  }
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

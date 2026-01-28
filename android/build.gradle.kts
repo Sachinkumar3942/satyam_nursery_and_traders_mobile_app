@@ -1,3 +1,13 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // This is the specific line needed for Firebase
+        classpath("com.google.gms:google-services:4.4.0")
+    }
+}
 allprojects {
     repositories {
         google()

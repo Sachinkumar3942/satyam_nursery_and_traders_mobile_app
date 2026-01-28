@@ -1,52 +1,40 @@
 import 'package:flutter/material.dart';
+import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
 
 class CustomerListTile extends StatelessWidget {
-  final String name;
-  final String imagePath; // Pass your asset path here (e.g., 'assets/profile.jpg')
-  final String amount;
-  final String time;
+  final RetailerModel retailerModel;
 
-  const CustomerListTile({
-    super.key,
-    required this.name,
-    required this.imagePath,
-    required this.amount,
-    this.time = "Just now", // Default text if no time is passed
-  });
+  const CustomerListTile({super.key, required this.retailerModel});
 
   @override
   Widget build(BuildContext context) {
+    // Logic: Positive Balance = You Get (Red), Negative = You Give (Green)
+    bool isYouGet = retailerModel.balance >= 0;
+    Color balanceColor = isYouGet ? Colors.red : Colors.green;
+
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+      margin: const EdgeInsets.only(bottom: 1),
       child: Row(
         children: [
           CircleAvatar(
             radius: 22,
-            backgroundColor: Colors.grey[300],
-            backgroundImage: AssetImage(imagePath),
-            onBackgroundImageError: (_, __) {
-              // Fallback logic if image is missing (optional)
-            },
-            child: (name.isNotEmpty && imagePath.isEmpty)? Text(name[0], style: TextStyle( fontWeight: FontWeight.bold, color: Colors.black12, backgroundColor: Colors.indigoAccent),):null,
+            backgroundColor: Colors.indigo[100],
+            child: Text(
+              retailerModel.name.isNotEmpty ? retailerModel.name[0].toUpperCase() : "?",
+              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.indigo),
+            ),
           ),
-
           const SizedBox(width: 12),
-
-          // 2. Name and Time Section
           Expanded(
             child: InkWell(
               onTap: () {
-                // Navigate to the details page
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) => CustomerDetailScreen(
-                      name: name,
-                      amount: amount,
-                      imagePath: imagePath,
-                    ),
+                    builder: (context) => CustomerDetailScreen(retailer: retailerModel),
                   ),
                 );
               },
@@ -54,61 +42,31 @@ class CustomerListTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    name,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      color: Colors.black87,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    retailerModel.name,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    time,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey[600],
-                    ),
-                  ),
+                  Text("Tap to view transactions", style: TextStyle(fontSize: 12, color: Colors.grey[600])),
                 ],
               ),
             ),
           ),
-
-          // 3. Amount and Remind Button Section
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                "₹ ${amount.startsWith('-') ? amount.substring(1) : amount}",
+                "₹ ${retailerModel.balance.abs().toStringAsFixed(0)}",
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
-                  color: (amount.isNotEmpty && amount[0] == '-') ? Colors.green : Colors.red,
+                  color: balanceColor,
                 ),
               ),
               const SizedBox(height: 4),
-              // The "REMIND >" button
-              InkWell(
-                onTap: () {
-                  // Handle remind tap
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Text(
-                      "REMIND",
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.indigo,
-                      ),
-                    ),
-                    Icon(Icons.chevron_right, size: 14, color: Colors.indigo),
-                  ],
-                ),
-              ),
+              Text(
+                isYouGet ? "You'll Get" : "You'll Give",
+                style: TextStyle(fontSize: 10, color: Colors.grey[600]),
+              )
             ],
           ),
         ],
