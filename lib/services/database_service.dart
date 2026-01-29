@@ -1,14 +1,21 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
+import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 
 class DatabaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
-  final String shopId;
+  // Replace with dynamic ID if you have multiple shop logins later
+  final String shopId = "my_shop";
 
-  DatabaseService({required this.shopId});
+  DatabaseService({String? shopId});
 
-  // --- RETAILER FUNCTIONS ---
+  // ==============================================================================
+  // 1. RETAILER FUNCTIONS
+  // ==============================================================================
+
   Stream<List<RetailerModel>> getRetailers() {
     return _db
         .collection('shops')
@@ -29,6 +36,7 @@ class DatabaseService {
       'gstin': '',
       'imagePath': '',
       'balance': 0.0,
+      'lastTransactionDate': FieldValue.serverTimestamp(), // Track activity
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -42,7 +50,10 @@ class DatabaseService {
         .update(data);
   }
 
-  // --- TRANSACTION FUNCTIONS ---
+  // ==============================================================================
+  // 2. TRANSACTION FUNCTIONS
+  // ==============================================================================
+
   Stream<List<TransactionModel>> getTransactions(String retailerId) {
     return _db
         .collection('shops')
@@ -68,6 +79,7 @@ class DatabaseService {
         .toList());
   }
 
+  // --- ADD TRANSACTION (Updates Balance & Last Active Date) ---
   Future<void> addTransaction({
     required String retailerId,
     required String retailerName,
@@ -77,14 +89,12 @@ class DatabaseService {
     required String billNumber,
     DateTime? customDate,
     String? providerName,
+    String? imagePath, // Optional Base64 Image string
   }) async {
     WriteBatch batch = _db.batch();
 
-    DocumentReference transRef = _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('transactions')
-        .doc();
+    // 1. Create Transaction Ref
+    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
 
     batch.set(transRef, {
       'retailerId': retailerId,
@@ -92,109 +102,188 @@ class DatabaseService {
       'providerName': providerName ?? 'Satyam',
       'amount': amount,
       'isCredit': isCredit,
-      'isCertified': false,
+      'isCertified': false, // Default unverified
       'details': details,
       'billNumber': billNumber,
       'date': customDate ?? FieldValue.serverTimestamp(),
-      'imagePath': '',
+      'imagePath': imagePath ?? '',
     });
 
-    DocumentReference retailerRef = _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('retailers')
-        .doc(retailerId);
+    // 2. Update Retailer Balance & Activity
+    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection('retailers').doc(retailerId);
 
-    // --- LOGIC CHANGE ---
-    // If it is a CREDIT (Payment), we do NOT update balance yet. Waiting for Certification.
-    // If it is a DEBIT (Sale), we update balance immediately (Because you gave goods).
-    double impact = 0;
-    if (!isCredit) {
-      impact = amount; // Add to debt (Debit)
-    }
-    // If isCredit is true, impact remains 0.
+    // Logic: Credit (Payment) reduces balance (-), Debit (Sale) increases balance (+)
+    double impact = isCredit ? -amount : amount;
 
-    if (impact != 0) {
+    batch.update(retailerRef, {
+      'balance': FieldValue.increment(impact),
+      'lastTransactionDate': FieldValue.serverTimestamp(), // Mark as active today
+    });
+
+    await batch.commit();
+  }
+
+  // --- UPDATE TRANSACTION (Edits Entry & Fixes Balance) ---
+  Future<void> updateTransaction({
+    required String transactionId,
+    required String retailerId,
+    required double oldAmount,
+    required bool oldIsCredit,
+    required double newAmount,
+    required String newDetails,
+    required String newBillNumber,
+    required DateTime newDate,
+    String? newImagePath,
+  }) async {
+    WriteBatch batch = _db.batch();
+
+    // 1. Update Transaction Doc
+    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
+
+    Map<String, dynamic> updateData = {
+      'amount': newAmount,
+      'details': newDetails,
+      'billNumber': newBillNumber,
+      'date': newDate,
+    };
+    if (newImagePath != null) updateData['imagePath'] = newImagePath;
+
+    batch.update(transRef, updateData);
+
+    // 2. Fix Retailer Balance
+    // Step A: Reverse old impact
+    double reverseOld = oldIsCredit ? oldAmount : -oldAmount;
+    // Step B: Apply new impact
+    double applyNew = oldIsCredit ? -newAmount : newAmount;
+
+    double netChange = reverseOld + applyNew;
+
+    if (netChange != 0) {
+      DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection('retailers').doc(retailerId);
       batch.update(retailerRef, {
-        'balance': FieldValue.increment(impact),
+        'balance': FieldValue.increment(netChange),
       });
     }
 
     await batch.commit();
   }
 
-  // --- UPDATED: Now accepts Amount and RetailerID to update balance ---
-  Future<void> markAsCertified(String transactionId, String retailerId, double amount) async {
-    WriteBatch batch = _db.batch();
-
-    // 1. Mark Transaction as Certified
-    DocumentReference transRef = _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('transactions')
-        .doc(transactionId);
-
-    batch.update(transRef, {'isCertified': true});
-
-    // 2. Update Retailer Balance (Now we actually count the payment)
-    DocumentReference retailerRef = _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('retailers')
-        .doc(retailerId);
-
-    // Credit means money received -> reduces balance
-    batch.update(retailerRef, {
-      'balance': FieldValue.increment(-amount)
-    });
-
-    await batch.commit();
-  }
-
-  // --- UPDATED: Now checks isCertified before reverting ---
+  // --- DELETE TRANSACTION (Reverts Balance) ---
   Future<void> deleteTransaction(
       String transactionId, String retailerId, double amount, bool isCredit, bool isCertified) async {
     WriteBatch batch = _db.batch();
 
-    DocumentReference transRef = _db
+    // 1. Delete Doc
+    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
+    batch.delete(transRef);
+
+    // 2. Revert Balance
+    // Debit (!isCredit): We added amount, so now we subtract (-amount).
+    // Credit (isCredit): We subtracted amount. If it was certified/counted, we add it back (+amount).
+
+    double revertAmount = 0;
+    if (!isCredit) {
+      revertAmount = -amount;
+    } else {
+      // Credits only affect "Real" balance if certified logic used,
+      // BUT in our simplified AddTransaction we update balance immediately.
+      // So we must revert it regardless of certification to keep ledger math correct.
+      revertAmount = amount;
+    }
+
+    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection('retailers').doc(retailerId);
+    batch.update(retailerRef, {
+      'balance': FieldValue.increment(revertAmount),
+    });
+
+    await batch.commit();
+  }
+
+  // --- MARK AS CERTIFIED (Just updates flag) ---
+  Future<void> markAsCertified(String transactionId) async {
+    await _db
         .collection('shops')
         .doc(shopId)
         .collection('transactions')
-        .doc(transactionId);
+        .doc(transactionId)
+        .update({'isCertified': true});
+  }
 
-    batch.delete(transRef);
+  // ==============================================================================
+  // 3. IMAGE UPLOAD (BASE64 - FREE)
+  // ==============================================================================
 
-    DocumentReference retailerRef = _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('retailers')
-        .doc(retailerId);
+  Future<String> uploadImage(File imageFile) async {
+    try {
+      final bytes = await imageFile.readAsBytes();
+      return base64Encode(bytes); // Returns long text string
+    } catch (e) {
+      print("Error converting image: $e");
+      return "";
+    }
+  }
 
-    // LOGIC:
-    // If it was DEBIT (!isCredit), we revert it (subtract amount).
-    // If it was CREDIT (isCredit):
-    //    - If Certified: We revert it (add amount back).
-    //    - If NOT Certified: We do nothing (because it never affected balance).
+  // ==============================================================================
+  // 4. NOTIFICATION SYSTEM (5-DAY INACTIVITY CHECK)
+  // ==============================================================================
 
-    double revertAmount = 0;
+  Future<void> checkInactiveRetailers() async {
+    final now = DateTime.now();
+    final fiveDaysAgo = now.subtract(const Duration(days: 5));
 
-    if (!isCredit) {
-      revertAmount = -amount; // Revert debit
-    } else {
-      // It is a Credit
-      if (isCertified) {
-        revertAmount = amount; // Revert credit
-      } else {
-        revertAmount = 0; // Don't touch balance
+    // Get all retailers
+    QuerySnapshot snapshot = await _db.collection('shops').doc(shopId).collection('retailers').get();
+
+    WriteBatch batch = _db.batch();
+    bool hasUpdates = false;
+
+    for (var doc in snapshot.docs) {
+      final data = doc.data() as Map<String, dynamic>;
+
+      // Skip if missing data
+      if (!data.containsKey('lastTransactionDate')) continue;
+      Timestamp? lastTs = data['lastTransactionDate'];
+      if (lastTs == null) continue;
+
+      DateTime lastDate = lastTs.toDate();
+      double balance = (data['balance'] ?? 0).toDouble();
+
+      // RULE: Inactive for 5+ days AND Balance > 0 (They owe money)
+      if (lastDate.isBefore(fiveDaysAgo) && balance > 0) {
+
+        // Use a unique ID based on date to prevent duplicate alerts per day
+        String notifId = "${doc.id}_${now.year}_${now.month}_${now.day}";
+        DocumentReference notifRef = _db.collection('shops').doc(shopId).collection('notifications').doc(notifId);
+
+        batch.set(notifRef, {
+          'title': 'Payment Reminder',
+          'body': 'Inactive 5+ days. Due: ₹${balance.toStringAsFixed(0)}',
+          'retailerId': doc.id,
+          'retailerPhone': data['phone'] ?? '',
+          'balance': balance,
+          'date': FieldValue.serverTimestamp(),
+          'isRead': false,
+        });
+        hasUpdates = true;
       }
     }
 
-    if (revertAmount != 0) {
-      batch.update(retailerRef, {
-        'balance': FieldValue.increment(revertAmount),
-      });
+    if (hasUpdates) {
+      await batch.commit();
     }
+  }
 
-    await batch.commit();
+  Stream<List<NotificationModel>> getNotifications() {
+    return _db
+        .collection('shops')
+        .doc(shopId)
+        .collection('notifications')
+        .orderBy('date', descending: true)
+        .snapshots()
+        .map((snap) => snap.docs.map((doc) => NotificationModel.fromDocument(doc)).toList());
+  }
+
+  Future<void> markNotificationRead(String notifId) async {
+    await _db.collection('shops').doc(shopId).collection('notifications').doc(notifId).update({'isRead': true});
   }
 }

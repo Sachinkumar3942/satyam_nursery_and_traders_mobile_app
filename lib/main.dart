@@ -1,92 +1,80 @@
-import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
-import 'package:satyam_nursery_and_traders/screens/login/login_screen.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
+import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  await AndroidAlarmManager.initialize();
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  static final ValueNotifier<ThemeMode> themeNotifier =
-  ValueNotifier(ThemeMode.light);
+  // --- GLOBAL THEME CONTROLLER ---
+  // This allows us to access MyApp.themeNotifier from anywhere in the app
+  static final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        // 1. User Stream (Listens for Login/Logout)
-        StreamProvider<User?>.value(
-          value: FirebaseAuth.instance.authStateChanges(),
-          initialData: null,
-        ),
-
-        // 2. Database Service (GLOBAL ACCESS)
-        // We use ProxyProvider to automatically pass the User ID to the DatabaseService
-        // This ensures the database is available to ALL screens (Home, Details, Profile, etc.)
-        ProxyProvider<User?, DatabaseService>(
-          update: (_, user, __) => DatabaseService(
-            // If user is logged in, use their ID. If not, use 'temp' (Login screen prevents access anyway)
-            shopId: user?.uid ?? 'temp_id',
-          ),
-        ),
+        Provider<DatabaseService>(create: (_) => DatabaseService()),
       ],
+      // Rebuild the MaterialApp whenever the themeNotifier changes
       child: ValueListenableBuilder<ThemeMode>(
         valueListenable: themeNotifier,
-        builder: (_, ThemeMode currentMode, __) {
+        builder: (context, currentMode, child) {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             title: 'Satyam Nursery',
+            themeMode: currentMode,
+
+            // --- LIGHT THEME SETTINGS ---
             theme: ThemeData(
               brightness: Brightness.light,
-              scaffoldBackgroundColor: Colors.white,
-              primarySwatch: Colors.blue,
-              appBarTheme: const AppBarTheme(
-                backgroundColor: Colors.blue,
-                iconTheme: IconThemeData(color: Colors.white),
-              ),
-              useMaterial3: true,
-            ),
-            darkTheme: ThemeData(
-              brightness: Brightness.dark,
-              scaffoldBackgroundColor: Colors.grey[900],
+              primaryColor: Colors.blue[900],
+              scaffoldBackgroundColor: Colors.grey[50],
+              cardColor: Colors.white,
               appBarTheme: AppBarTheme(
-                backgroundColor: Colors.grey[950],
+                backgroundColor: Colors.blue[900],
                 iconTheme: const IconThemeData(color: Colors.white),
               ),
-              useMaterial3: true,
+              bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+                backgroundColor: Colors.white,
+                selectedItemColor: Color(0xFF0D47A1), // Blue[900]
+                unselectedItemColor: Colors.grey,
+              ),
             ),
-            themeMode: currentMode,
-            home: const AuthWrapper(),
+
+            // --- DARK THEME SETTINGS ---
+            darkTheme: ThemeData(
+              brightness: Brightness.dark,
+              primaryColor: Colors.blue[900],
+              scaffoldBackgroundColor: const Color(0xFF121212), // Standard Dark Grey
+              cardColor: const Color(0xFF1E1E1E), // Slightly lighter grey for cards
+              appBarTheme: const AppBarTheme(
+                backgroundColor: Color(0xFF1F1F1F), // Dark AppBar
+                iconTheme: IconThemeData(color: Colors.white),
+              ),
+              bottomNavigationBarTheme: const BottomNavigationBarThemeData(
+                backgroundColor: Color(0xFF1E1E1E),
+                selectedItemColor: Colors.blueAccent, // Lighter blue for visibility
+                unselectedItemColor: Colors.grey,
+              ),
+              // Ensure text shows up on dark backgrounds
+              textTheme: const TextTheme(
+                bodyMedium: TextStyle(color: Colors.white70),
+                titleMedium: TextStyle(color: Colors.white),
+              ),
+            ),
+
+            home: const HomeScreen(),
           );
         },
       ),
     );
-  }
-}
-
-class AuthWrapper extends StatelessWidget {
-  const AuthWrapper({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final user = Provider.of<User?>(context);
-
-    // Simple Traffic Control:
-    if (user == null) {
-      return const LoginScreen();
-    } else {
-      // We don't need to inject Provider here anymore because it's now GLOBAL in MyApp.
-      return const HomeScreen();
-    }
   }
 }

@@ -14,7 +14,6 @@ class CollectionScreen extends StatefulWidget {
 }
 
 class _CollectionScreenState extends State<CollectionScreen> {
-  // Filters
   final List<String> _filters = ["Today", "Last Week", "Last Month", "Total"];
   String _selectedFilter = "Total";
   String _searchQuery = "";
@@ -22,27 +21,23 @@ class _CollectionScreenState extends State<CollectionScreen> {
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: Colors.grey[100],
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor, // Dynamic Background
       body: StreamBuilder<List<TransactionModel>>(
         stream: dbService.getAllTransactions(),
         builder: (context, snapshot) {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
 
-          // --- 1. FILTERING LOGIC ---
+          // --- FILTERING & CALCULATION LOGIC ---
           final now = DateTime.now();
           List<TransactionModel> allItems = snapshot.data!;
-          List<TransactionModel> filteredList = [];
-
-          // A. Apply Search & Date Filters First
-          filteredList = allItems.where((item) {
-            // Search Filter
+          List<TransactionModel> filteredList = allItems.where((item) {
             bool matchesSearch = _searchQuery.isEmpty ||
                 item.retailerName.toLowerCase().contains(_searchQuery.toLowerCase()) ||
                 item.amount.toString().contains(_searchQuery);
 
-            // Date Filter
             bool matchesDate = true;
             if (_selectedFilter == "Today") {
               matchesDate = DateUtils.isSameDay(item.date, now);
@@ -51,31 +46,23 @@ class _CollectionScreenState extends State<CollectionScreen> {
             } else if (_selectedFilter == "Last Month") {
               matchesDate = item.date.isAfter(now.subtract(const Duration(days: 30)));
             }
-
             return matchesSearch && matchesDate;
           }).toList();
 
-          // --- 2. CALCULATE TOTALS (UPDATED LOGIC) ---
-          double totalCollected = 0; // Credit (Incoming)
-          double totalPayback = 0;   // Debit (Outgoing)
-
+          double totalVerified = 0;
+          double totalPayback = 0;
           for (var item in filteredList) {
             if (item.isCredit) {
-              // --- CHANGE HERE: Only count Collection if Certified ---
-              if (item.isCertified) {
-                totalCollected += item.amount;
-              }
+              if (item.isCertified) totalVerified += item.amount;
             } else {
-              // Payback (giving goods/money) is counted immediately
               totalPayback += item.amount;
             }
           }
 
-          // --- 3. SORTING & GROUPING ---
+          // Sorting
           List<TransactionModel> todayList = [];
           List<TransactionModel> futureList = [];
           List<TransactionModel> pastList = [];
-
           for (var item in filteredList) {
             if (DateUtils.isSameDay(item.date, now)) {
               todayList.add(item);
@@ -85,43 +72,41 @@ class _CollectionScreenState extends State<CollectionScreen> {
               pastList.add(item);
             }
           }
-
-          // Sort Logic
-          futureList.sort((a, b) => a.date.compareTo(b.date)); // Future: Ascending
-          todayList.sort((a, b) => b.date.compareTo(a.date));  // Today: Descending
-          pastList.sort((a, b) => b.date.compareTo(a.date));   // Past: Descending
-
+          futureList.sort((a, b) => a.date.compareTo(b.date));
+          todayList.sort((a, b) => b.date.compareTo(a.date));
+          pastList.sort((a, b) => b.date.compareTo(a.date));
           final finalDisplayList = [...todayList, ...futureList, ...pastList];
 
           return Column(
             children: [
-              // --- SECTION A: SUMMARY CARD ---
+              // --- DASHBOARD HEADER ---
               Container(
-                color: Colors.blue[900],
+                color: Theme.of(context).appBarTheme.backgroundColor, // Matches AppBar
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
                 child: Column(
                   children: [
                     TextField(
+                      style: const TextStyle(color: Colors.black), // Input text always dark on white field
                       decoration: InputDecoration(
                         hintText: "Search collections...",
-                        prefixIcon: const Icon(Icons.search),
+                        hintStyle: const TextStyle(color: Colors.grey),
+                        prefixIcon: const Icon(Icons.search, color: Colors.grey),
                         filled: true,
-                        fillColor: Colors.white,
+                        fillColor: Colors.white, // Always white for contrast
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide.none),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 0),
                       ),
                       onChanged: (val) => setState(() => _searchQuery = val),
                     ),
                     const SizedBox(height: 20),
-
                     Row(
                       children: [
                         Expanded(
                           child: Column(
                             children: [
-                              const Text("Total Collection", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Text("Verified Collection", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
-                              Text("₹ ${totalCollected.toStringAsFixed(0)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text("₹ ${totalVerified.toStringAsFixed(0)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 24, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -129,7 +114,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         Expanded(
                           child: Column(
                             children: [
-                              const Text("Total Payback", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                              Text("Total Payback", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
                               Text("₹ ${totalPayback.toStringAsFixed(0)}", style: const TextStyle(color: Colors.redAccent, fontSize: 24, fontWeight: FontWeight.bold)),
                             ],
@@ -141,10 +126,10 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 ),
               ),
 
-              // --- SECTION B: FILTER TABS ---
+              // --- FILTER TABS ---
               Container(
                 height: 50,
-                color: Colors.white,
+                color: isDark ? const Color(0xFF1E1E1E) : Colors.white, // Card Color
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -158,9 +143,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
                         label: Text(filter),
                         selected: isSelected,
                         onSelected: (selected) => setState(() => _selectedFilter = filter),
-                        selectedColor: Colors.blue[900],
-                        labelStyle: TextStyle(color: isSelected ? Colors.white : Colors.black, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal),
-                        backgroundColor: Colors.grey[200],
+
+                        // Dynamic Colors
+                        selectedColor: isDark ? Colors.blueAccent : Colors.blue[900],
+                        backgroundColor: isDark ? Colors.grey[800] : Colors.grey[200],
+                        labelStyle: TextStyle(
+                            color: isSelected ? Colors.white : (isDark ? Colors.white70 : Colors.black),
+                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal
+                        ),
+
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide.none),
                         showCheckmark: false,
                       ),
@@ -169,24 +160,24 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 ),
               ),
 
-              // --- SECTION C: LIST ---
+              // --- LIST ---
               Expanded(
                 child: finalDisplayList.isEmpty
-                    ? const Center(child: Text("No collections found."))
+                    ? Center(child: Text("No collections found.", style: TextStyle(color: isDark ? Colors.white54 : Colors.grey)))
                     : ListView.builder(
                   padding: const EdgeInsets.only(top: 8),
                   itemCount: finalDisplayList.length,
                   itemBuilder: (context, index) {
                     final item = finalDisplayList[index];
 
-                    // Color Logic
+                    // Dynamic Tile Colors (Darker versions for Dark Mode)
                     Color tileColor;
                     if (DateUtils.isSameDay(item.date, now)) {
-                      tileColor = const Color(0xFFE8F5E9);
+                      tileColor = isDark ? const Color(0xFF1B3A1B) : const Color(0xFFE8F5E9); // Green tint
                     } else if (item.date.isAfter(now)) {
-                      tileColor = const Color(0xFFFFFDE7);
+                      tileColor = isDark ? const Color(0xFF3E3618) : const Color(0xFFFFFDE7); // Yellow tint
                     } else {
-                      tileColor = const Color(0xFFE3F2FD);
+                      tileColor = isDark ? const Color(0xFF1A2733) : const Color(0xFFE3F2FD); // Blue tint
                     }
 
                     return Card(
@@ -198,7 +189,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                           Navigator.push(context, MaterialPageRoute(builder: (context) => CollectionDetailScreen(transaction: item)));
                         },
                         leading: CircleAvatar(
-                          backgroundColor: Colors.white,
+                          backgroundColor: isDark ? Colors.black45 : Colors.white,
                           child: Icon(
                             item.date.isAfter(now) && !DateUtils.isSameDay(item.date, now)
                                 ? Icons.event_available
@@ -208,8 +199,12 @@ class _CollectionScreenState extends State<CollectionScreen> {
                                 : (item.isCredit ? Colors.green : Colors.red),
                           ),
                         ),
-                        title: Text(item.retailerName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text(DateFormat('dd MMM yyyy • hh:mm a').format(item.date)),
+                        title: Text(item.retailerName,
+                            style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black)
+                        ),
+                        subtitle: Text(DateFormat('dd MMM • hh:mm a').format(item.date),
+                            style: TextStyle(color: isDark ? Colors.white60 : Colors.black54)
+                        ),
                         trailing: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -217,13 +212,15 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             Text(
                                 "₹ ${item.amount.toStringAsFixed(0)}",
                                 style: TextStyle(
-                                    color: item.isCredit ? Colors.green[800] : Colors.red[800],
+                                    color: item.isCredit
+                                        ? (isDark ? Colors.greenAccent : Colors.green[800])
+                                        : (isDark ? Colors.redAccent : Colors.red[800]),
                                     fontWeight: FontWeight.bold,
                                     fontSize: 16
                                 )
                             ),
                             if (item.isCertified)
-                              const Text("Certified", style: TextStyle(color: Colors.green, fontSize: 10, fontWeight: FontWeight.bold))
+                              Text("Certified", style: TextStyle(color: isDark ? Colors.greenAccent : Colors.green, fontSize: 10, fontWeight: FontWeight.bold))
                             else if (item.date.isAfter(now) && !DateUtils.isSameDay(item.date, now))
                               const Text("Scheduled", style: TextStyle(color: Colors.orange, fontSize: 10, fontWeight: FontWeight.bold)),
                           ],
@@ -239,7 +236,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
       ),
 
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: Colors.blue[900],
+        backgroundColor: isDark ? Colors.blueAccent : Colors.blue[900],
         onPressed: () => _showScheduleDialog(context, dbService),
         icon: const Icon(Icons.schedule, color: Colors.white),
         label: const Text("Schedule Collection", style: TextStyle(color: Colors.white)),
@@ -248,13 +245,11 @@ class _CollectionScreenState extends State<CollectionScreen> {
   }
 
   void _showScheduleDialog(BuildContext context, DatabaseService db) {
+    // Note: Dialogs usually adapt automatically if Material App theme is set correctly
     final providerCtrl = TextEditingController(text: "Satyam");
     final amountCtrl = TextEditingController();
     final billCtrl = TextEditingController();
-
     DateTime selectedDate = DateTime.now().add(const Duration(days: 1));
-
-    // CHANGE 1: Use String (ID) instead of the whole Object
     String? selectedRetailerId;
 
     showDialog(
@@ -269,29 +264,21 @@ class _CollectionScreenState extends State<CollectionScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // --- DROPDOWN (Now uses ID) ---
                     StreamBuilder<List<RetailerModel>>(
                       stream: db.getRetailers(),
                       builder: (context, snapshot) {
                         if (!snapshot.hasData) return const LinearProgressIndicator();
 
-                        // Create dropdown items where value is the ID (String)
                         List<DropdownMenuItem<String>> items = snapshot.data!.map((retailer) {
                           return DropdownMenuItem(
-                            value: retailer.id, // <--- Value is ID
-                            child: Text(
-                              retailer.name,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            value: retailer.id,
+                            child: Text(retailer.name, overflow: TextOverflow.ellipsis),
                           );
                         }).toList();
 
                         return DropdownButtonFormField<String>(
                           isExpanded: true,
-                          decoration: const InputDecoration(
-                              labelText: "Select Retailer",
-                              icon: Icon(Icons.store)
-                          ),
+                          decoration: const InputDecoration(labelText: "Select Retailer", icon: Icon(Icons.store)),
                           items: items,
                           value: selectedRetailerId,
                           onChanged: (val) => setStateDialog(() => selectedRetailerId = val),
@@ -299,42 +286,17 @@ class _CollectionScreenState extends State<CollectionScreen> {
                       },
                     ),
 
-                    // --- INPUT FIELDS ---
-                    TextField(
-                        controller: providerCtrl,
-                        decoration: const InputDecoration(labelText: "Provider Name", icon: Icon(Icons.person))
-                    ),
-                    TextField(
-                        controller: amountCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: "Amount (₹)", icon: Icon(Icons.currency_rupee))
-                    ),
-                    TextField(
-                        controller: billCtrl,
-                        decoration: const InputDecoration(labelText: "Bill Number", icon: Icon(Icons.receipt))
-                    ),
+                    TextField(controller: providerCtrl, decoration: const InputDecoration(labelText: "Provider Name", icon: Icon(Icons.person))),
+                    TextField(controller: amountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: "Amount (₹)", icon: Icon(Icons.currency_rupee))),
+                    TextField(controller: billCtrl, decoration: const InputDecoration(labelText: "Bill Number", icon: Icon(Icons.receipt))),
 
                     const SizedBox(height: 20),
 
-                    // --- DATE PICKER ---
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.calendar_today, color: Colors.grey),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  "Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}",
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        const Icon(Icons.calendar_today, color: Colors.grey),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text("Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}")),
                         TextButton(
                           onPressed: () async {
                             DateTime? picked = await showDatePicker(
@@ -359,11 +321,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
               ElevatedButton(
                 onPressed: () async {
-                  // CHANGE 2: Logic to find name from ID
                   if (selectedRetailerId != null && amountCtrl.text.isNotEmpty) {
-
-                    // We need to fetch the Name because we only have the ID selected
-                    // We can get it by looking up the ID in the database list
                     final retailers = await db.getRetailers().first;
                     final selectedRetailer = retailers.firstWhere((r) => r.id == selectedRetailerId);
 

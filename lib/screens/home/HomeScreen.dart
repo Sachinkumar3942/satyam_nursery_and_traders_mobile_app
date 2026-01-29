@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/main.dart';
+import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
@@ -8,8 +9,8 @@ import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/collections/CollectionScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/RetailerScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/home/widgets/item_banner.dart';
-import 'package:satyam_nursery_and_traders/screens/home/widgets/retailer.dart'; // Ensure this matches the file name above
-import 'package:satyam_nursery_and_traders/screens/retailers/widgets/customer_profile_screen.dart';//Import for navigation
+import 'package:satyam_nursery_and_traders/screens/home/widgets/retailer.dart';
+import 'package:satyam_nursery_and_traders/screens/notifications/NotificationScreen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -28,6 +29,14 @@ class _HomeScreenState extends State<HomeScreen> {
     'assets/images/nuvoco.png',
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Provider.of<DatabaseService>(context, listen: false).checkInactiveRetailers();
+    });
+  }
+
   void _onItemTapped(int index) {
     setState(() {
       _selectedIndex = index;
@@ -36,17 +45,22 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Pages List
+    // Determine current theme brightness for color logic
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+
     final List<Widget> pages = [
-      _buildHomeBody(context), // Pass context for Provider
+      _buildHomeBody(context),
       const CollectionScreen(),
       const RetailerScreen(),
     ];
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      // Use theme background color (Grey[50] or Dark Grey)
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+
       appBar: AppBar(
-        backgroundColor: Colors.blue[900], // Updated Brand Color
+        // Use standard theme color (Blue[900] or Dark Grey)
+        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
         elevation: 0,
         leading: Padding(
           padding: const EdgeInsets.all(10),
@@ -60,21 +74,41 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          // THEME TOGGLE BUTTON
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
                   ? ThemeMode.dark
                   : ThemeMode.light;
             },
-            icon: Icon(MyApp.themeNotifier.value == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode, color: Colors.white),
-          ),
-          const Padding(
-            padding: EdgeInsets.all(10),
-            child: Badge(
-              label: Text("2"),
-              child: Icon(Icons.notifications, color: Colors.white),
+            icon: Icon(
+                MyApp.themeNotifier.value == ThemeMode.dark ? Icons.light_mode : Icons.dark_mode,
+                color: Colors.white
             ),
           ),
+
+          // NOTIFICATION BELL
+          StreamBuilder<List<NotificationModel>>(
+              stream: Provider.of<DatabaseService>(context).getNotifications(),
+              builder: (context, snapshot) {
+                int unreadCount = 0;
+                if (snapshot.hasData) {
+                  unreadCount = snapshot.data!.where((n) => !n.isRead).length;
+                }
+
+                return IconButton(
+                  onPressed: () {
+                    Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationScreen()));
+                  },
+                  icon: Badge(
+                    label: Text(unreadCount.toString()),
+                    isLabelVisible: unreadCount > 0,
+                    child: const Icon(Icons.notifications, color: Colors.white),
+                  ),
+                );
+              }
+          ),
+          const SizedBox(width: 10),
         ],
       ),
 
@@ -83,9 +117,10 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
-        selectedItemColor: Colors.blue[900],
+        // Use theme colors
+        selectedItemColor: Theme.of(context).bottomNavigationBarTheme.selectedItemColor,
         unselectedItemColor: Colors.grey,
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).bottomNavigationBarTheme.backgroundColor,
         type: BottomNavigationBarType.fixed,
         elevation: 10,
         items: const [
@@ -99,19 +134,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHomeBody(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context);
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return SingleChildScrollView(
       child: Column(
         children: [
-          // 1. DASHBOARD SUMMARY CARDS (Live Data)
+          // 1. DASHBOARD SUMMARY CARDS
           StreamBuilder<List<TransactionModel>>(
-              stream: dbService.getAllTransactions(), // For Today's Collection
+              stream: dbService.getAllTransactions(),
               builder: (context, snapshotTrans) {
                 double todaysCollection = 0;
                 if (snapshotTrans.hasData) {
                   final now = DateTime.now();
                   for (var t in snapshotTrans.data!) {
-                    // Calculate Today's CERTIFIED Collection
                     if (t.isCredit && t.isCertified &&
                         t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
                       todaysCollection += t.amount;
@@ -120,14 +155,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 }
 
                 return StreamBuilder<List<RetailerModel>>(
-                    stream: dbService.getRetailers(), // For Total Dues
+                    stream: dbService.getRetailers(),
                     builder: (context, snapshotRetail) {
                       double totalDues = 0;
                       if (snapshotRetail.hasData) {
                         for (var r in snapshotRetail.data!) {
-                          // If balance is negative, it means we owe them (Credit).
-                          // If balance is positive, they owe us (Debit).
-                          // Usually in this app logic: +ve means "You will Get" (Red).
                           if (r.balance > 0) totalDues += r.balance;
                         }
                       }
@@ -135,7 +167,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       return Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: Colors.blue[900],
+                          // Keeps the top section Blue/Dark consistent
+                          color: Theme.of(context).appBarTheme.backgroundColor,
                           borderRadius: const BorderRadius.only(
                             bottomLeft: Radius.circular(24),
                             bottomRight: Radius.circular(24),
@@ -179,7 +212,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Dots Indicator
+
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -191,7 +224,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: (bannerIndex == i) ? 16 : 6,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(3),
-                    color: (bannerIndex == i) ? Colors.blue[900] : Colors.grey[300],
+                    // Adapts dots to theme
+                    color: (bannerIndex == i)
+                        ? (isDark ? Colors.blueAccent : Colors.blue[900])
+                        : Colors.grey[300],
                   ),
                 ),
             ],
@@ -203,15 +239,9 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () {
-                  setState(() => _selectedIndex = 2); // Jump to Retailer Tab
-                }),
-                _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () {
-                  setState(() => _selectedIndex = 1); // Jump to Collection Tab
-                }),
-                _buildQuickAction(Icons.picture_as_pdf, "Reports", Colors.red, () {
-                  // Placeholder for PDF
-                }),
+                _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () => setState(() => _selectedIndex = 2)),
+                _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
+                _buildQuickAction(Icons.picture_as_pdf, "Reports", Colors.red, () {}),
                 _buildQuickAction(Icons.settings, "Settings", Colors.grey, () {}),
               ],
             ),
@@ -219,12 +249,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const Divider(),
 
-          // 4. RETAILERS LIST (Horizontal & Real Data)
+          // 4. RETAILERS LIST
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: const Text("My Retailers", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+            title: Text("My Retailers",
+                style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    color: isDark ? Colors.white : Colors.black87 // Dynamic text color
+                )
+            ),
             trailing: TextButton(
-              onPressed: () => setState(() => _selectedIndex = 2), // Jump to Retailer Tab
+              onPressed: () => setState(() => _selectedIndex = 2),
               child: const Text("View All"),
             ),
           ),
@@ -235,19 +271,9 @@ class _HomeScreenState extends State<HomeScreen> {
               stream: dbService.getRetailers(),
               builder: (context, snapshot) {
                 if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-                if (snapshot.data!.isEmpty) {
-                  return Center(
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.add),
-                      label: const Text("Add your first retailer"),
-                      onPressed: () => setState(() => _selectedIndex = 2),
-                    ),
-                  );
-                }
+                if (snapshot.data!.isEmpty) return const Center(child: Text("No retailers yet."));
 
-                // Show last 10 retailers (or all if less than 10)
                 final retailers = snapshot.data!;
-
                 return ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
@@ -258,15 +284,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       padding: const EdgeInsets.only(right: 16.0),
                       child: RetailerWidget(
                         name: retailer.name,
-                        imagePath: "", // We use Initial fallback
+                        imagePath: "",
                         onTap: () {
-                          // Navigate to Detail Screen
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => CustomerDetailScreen(retailer: retailer),
-                            ),
-                          );
+                          Navigator.push(context, MaterialPageRoute(builder: (context) => CustomerDetailScreen(retailer: retailer)));
                         },
                       ),
                     );
@@ -275,8 +295,7 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
           ),
-
-          const SizedBox(height: 80), // Bottom padding
+          const SizedBox(height: 80),
         ],
       ),
     );
@@ -284,32 +303,54 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // --- HELPER WIDGETS ---
 
-  Widget _buildSummaryCard(String title, String amount, IconData icon, Color color) {
+  Widget _buildSummaryCard(String title, String amount, IconData icon, Color iconColor) {
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).cardColor, // White in Light, Dark Grey in Dark
         borderRadius: BorderRadius.circular(12),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 4, offset: const Offset(0, 2))],
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.3 : 0.1), // Stronger shadow in dark mode
+              blurRadius: 4,
+              offset: const Offset(0, 2)
+          )
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 16, color: color),
+              Icon(icon, size: 16, color: iconColor),
               const SizedBox(width: 4),
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 12, color: Colors.grey), overflow: TextOverflow.ellipsis)),
+              Expanded(
+                  child: Text(title,
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey),
+                      overflow: TextOverflow.ellipsis
+                  )
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(amount, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.blue[900])),
+          Text(amount,
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  // Lighter blue in dark mode for readability
+                  color: isDark ? Colors.blueAccent : Colors.blue[900]
+              )
+          ),
         ],
       ),
     );
   }
 
   Widget _buildQuickAction(IconData icon, String label, Color color, VoidCallback onTap) {
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
+
     return InkWell(
       onTap: onTap,
       child: Column(
@@ -317,13 +358,18 @@ class _HomeScreenState extends State<HomeScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: color.withOpacity(0.1),
+              // Adjust opacity for visibility in dark mode
+              color: color.withOpacity(isDark ? 0.2 : 0.1),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: color),
+            child: Icon(icon, color: isDark ? color.withOpacity(0.9) : color),
           ),
           const SizedBox(height: 6),
-          Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
+          Text(label, style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white70 : Colors.black87
+          )),
         ],
       ),
     );
