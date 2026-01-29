@@ -47,6 +47,8 @@ dependencies:
   provider: ^6.1.5+1
   image_picker: ^1.0.7  # To access Camera
   firebase_storage: ^11.6.0 # To save the photo
+  file_picker: ^8.0.0
+  csv: ^6.0.0
 
 dev_dependencies:
   flutter_test:

@@ -6,6 +6,7 @@ import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
+import 'package:satyam_nursery_and_traders/services/bulk_upload_service.dart'; // Import for CSV Upload
 import 'package:satyam_nursery_and_traders/screens/collections/CollectionScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/RetailerScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/home/widgets/item_banner.dart';
@@ -32,6 +33,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    // --- 1. RUN INACTIVITY CHECK ON STARTUP ---
+    // Finds retailers inactive for 5 days & generates alerts
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DatabaseService>(context, listen: false).checkInactiveRetailers();
     });
@@ -45,8 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Determine current theme brightness for color logic
-    bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final List<Widget> pages = [
       _buildHomeBody(context),
@@ -55,11 +57,9 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
 
     return Scaffold(
-      // Use theme background color (Grey[50] or Dark Grey)
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
 
       appBar: AppBar(
-        // Use standard theme color (Blue[900] or Dark Grey)
         backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
         elevation: 0,
         leading: Padding(
@@ -74,7 +74,26 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          // THEME TOGGLE BUTTON
+          // --- 2. BULK IMPORT BUTTON ---
+          IconButton(
+            icon: const Icon(Icons.upload_file, color: Colors.white),
+            tooltip: "Import CSV",
+            onPressed: () async {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Reading file...")));
+
+              String result = await BulkUploadService().pickAndUploadFile();
+
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(result),
+                  backgroundColor: result.contains("Success") ? Colors.green : Colors.red,
+                  duration: const Duration(seconds: 4),
+                ));
+              }
+            },
+          ),
+
+          // --- 3. THEME TOGGLE ---
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
@@ -87,7 +106,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // NOTIFICATION BELL
+          // --- 4. NOTIFICATION BELL (With Red Badge) ---
           StreamBuilder<List<NotificationModel>>(
               stream: Provider.of<DatabaseService>(context).getNotifications(),
               builder: (context, snapshot) {
@@ -117,7 +136,6 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
-        // Use theme colors
         selectedItemColor: Theme.of(context).bottomNavigationBarTheme.selectedItemColor,
         unselectedItemColor: Colors.grey,
         backgroundColor: Theme.of(context).bottomNavigationBarTheme.backgroundColor,
@@ -147,6 +165,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshotTrans.hasData) {
                   final now = DateTime.now();
                   for (var t in snapshotTrans.data!) {
+                    // Calculate Today's CERTIFIED Collection (Credit)
                     if (t.isCredit && t.isCertified &&
                         t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
                       todaysCollection += t.amount;
@@ -167,7 +186,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       return Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          // Keeps the top section Blue/Dark consistent
                           color: Theme.of(context).appBarTheme.backgroundColor,
                           borderRadius: const BorderRadius.only(
                             bottomLeft: Radius.circular(24),
@@ -224,7 +242,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   width: (bannerIndex == i) ? 16 : 6,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(3),
-                    // Adapts dots to theme
                     color: (bannerIndex == i)
                         ? (isDark ? Colors.blueAccent : Colors.blue[900])
                         : Colors.grey[300],
@@ -241,7 +258,9 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () => setState(() => _selectedIndex = 2)),
                 _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
-                _buildQuickAction(Icons.picture_as_pdf, "Reports", Colors.red, () {}),
+                _buildQuickAction(Icons.picture_as_pdf, "Reports", Colors.red, () {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Feature coming soon!")));
+                }),
                 _buildQuickAction(Icons.settings, "Settings", Colors.grey, () {}),
               ],
             ),
@@ -249,14 +268,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const Divider(),
 
-          // 4. RETAILERS LIST
+          // 4. RETAILERS LIST (Horizontal Preview)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
             title: Text("My Retailers",
                 style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 18,
-                    color: isDark ? Colors.white : Colors.black87 // Dynamic text color
+                    color: isDark ? Colors.white : Colors.black87
                 )
             ),
             trailing: TextButton(
@@ -309,11 +328,11 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor, // White in Light, Dark Grey in Dark
+        color: Theme.of(context).cardColor,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.3 : 0.1), // Stronger shadow in dark mode
+              color: Colors.black.withOpacity(isDark ? 0.3 : 0.1),
               blurRadius: 4,
               offset: const Offset(0, 2)
           )
@@ -339,7 +358,6 @@ class _HomeScreenState extends State<HomeScreen> {
               style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  // Lighter blue in dark mode for readability
                   color: isDark ? Colors.blueAccent : Colors.blue[900]
               )
           ),
@@ -358,7 +376,6 @@ class _HomeScreenState extends State<HomeScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              // Adjust opacity for visibility in dark mode
               color: color.withOpacity(isDark ? 0.2 : 0.1),
               shape: BoxShape.circle,
             ),
