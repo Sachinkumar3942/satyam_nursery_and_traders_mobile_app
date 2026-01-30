@@ -7,10 +7,12 @@ import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 
 class DatabaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
-  // Replace with dynamic ID if you have multiple shop logins later
-  final String shopId = "my_shop";
 
-  DatabaseService({String? shopId});
+  // --- UPDATED: Dynamic Shop ID (Passed from Main.dart) ---
+  final String shopId;
+
+  // Constructor now requires the ID
+  DatabaseService({required this.shopId});
 
   // ==============================================================================
   // 1. RETAILER FUNCTIONS
@@ -178,16 +180,10 @@ class DatabaseService {
     batch.delete(transRef);
 
     // 2. Revert Balance
-    // Debit (!isCredit): We added amount, so now we subtract (-amount).
-    // Credit (isCredit): We subtracted amount. If it was certified/counted, we add it back (+amount).
-
     double revertAmount = 0;
     if (!isCredit) {
       revertAmount = -amount;
     } else {
-      // Credits only affect "Real" balance if certified logic used,
-      // BUT in our simplified AddTransaction we update balance immediately.
-      // So we must revert it regardless of certification to keep ledger math correct.
       revertAmount = amount;
     }
 

@@ -1,29 +1,47 @@
+import 'package:android_alarm_manager_plus/android_alarm_manager_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'package:satyam_nursery_and_traders/screens/login/login_screen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  // Safe to keep this if you plan to use background alarms later
+  await AndroidAlarmManager.initialize();
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // --- GLOBAL THEME CONTROLLER ---
-  // This allows us to access MyApp.themeNotifier from anywhere in the app
+  // Global Theme Controller
   static final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        Provider<DatabaseService>(create: (_) => DatabaseService()),
+        // 1. User Stream (Listens for Login/Logout)
+        StreamProvider<User?>.value(
+          value: FirebaseAuth.instance.authStateChanges(),
+          initialData: null,
+        ),
+
+        // 2. Database Service (GLOBAL ACCESS)
+        // ProxyProvider takes the User from the stream above and creates the DatabaseService
+        ProxyProvider<User?, DatabaseService>(
+          update: (_, user, __) => DatabaseService(
+            // If logged in, use UID. If not, use 'temp' (Login screen protects this anyway)
+            shopId: user?.uid ?? 'temp_shop_id',
+          ),
+        ),
       ],
-      // Rebuild the MaterialApp whenever the themeNotifier changes
+
+      // 3. Theme & Material App
       child: ValueListenableBuilder<ThemeMode>(
         valueListenable: themeNotifier,
         builder: (context, currentMode, child) {
@@ -32,7 +50,7 @@ class MyApp extends StatelessWidget {
             title: 'Satyam Nursery',
             themeMode: currentMode,
 
-            // --- LIGHT THEME SETTINGS ---
+            // --- LIGHT THEME ---
             theme: ThemeData(
               brightness: Brightness.light,
               primaryColor: Colors.blue[900],
@@ -44,37 +62,54 @@ class MyApp extends StatelessWidget {
               ),
               bottomNavigationBarTheme: const BottomNavigationBarThemeData(
                 backgroundColor: Colors.white,
-                selectedItemColor: Color(0xFF0D47A1), // Blue[900]
+                selectedItemColor: Color(0xFF0D47A1),
                 unselectedItemColor: Colors.grey,
               ),
             ),
 
-            // --- DARK THEME SETTINGS ---
+            // --- DARK THEME ---
             darkTheme: ThemeData(
               brightness: Brightness.dark,
               primaryColor: Colors.blue[900],
-              scaffoldBackgroundColor: const Color(0xFF121212), // Standard Dark Grey
-              cardColor: const Color(0xFF1E1E1E), // Slightly lighter grey for cards
+              scaffoldBackgroundColor: const Color(0xFF121212),
+              cardColor: const Color(0xFF1E1E1E),
               appBarTheme: const AppBarTheme(
-                backgroundColor: Color(0xFF1F1F1F), // Dark AppBar
+                backgroundColor: Color(0xFF1F1F1F),
                 iconTheme: IconThemeData(color: Colors.white),
               ),
               bottomNavigationBarTheme: const BottomNavigationBarThemeData(
                 backgroundColor: Color(0xFF1E1E1E),
-                selectedItemColor: Colors.blueAccent, // Lighter blue for visibility
+                selectedItemColor: Colors.blueAccent,
                 unselectedItemColor: Colors.grey,
               ),
-              // Ensure text shows up on dark backgrounds
               textTheme: const TextTheme(
                 bodyMedium: TextStyle(color: Colors.white70),
                 titleMedium: TextStyle(color: Colors.white),
               ),
             ),
 
-            home: const HomeScreen(),
+            // --- AUTH WRAPPER (Decides Home vs Login) ---
+            home: const AuthWrapper(),
           );
         },
       ),
     );
+  }
+}
+
+class AuthWrapper extends StatelessWidget {
+  const AuthWrapper({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // Watch the User stream provided by MultiProvider above
+    final user = Provider.of<User?>(context);
+
+    // Decision Logic
+    if (user == null) {
+      return const LoginScreen();
+    } else {
+      return const HomeScreen();
+    }
   }
 }
