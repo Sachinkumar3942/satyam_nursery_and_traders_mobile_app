@@ -49,6 +49,9 @@ dependencies:
   firebase_storage: ^11.6.0 # To save the photo
   file_picker: ^8.0.0
   csv: ^6.0.0
+  syncfusion_flutter_pdf: ^24.1.41
+  pdf: ^3.10.4
+  printing: ^5.11.1
 
 dev_dependencies:
   flutter_test:

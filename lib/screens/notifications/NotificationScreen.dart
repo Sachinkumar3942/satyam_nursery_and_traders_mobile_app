@@ -18,9 +18,12 @@ class NotificationScreen extends StatelessWidget {
     String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     if (!cleanPhone.startsWith('91')) cleanPhone = '91$cleanPhone';
 
-    String message = "Hello! This is a gentle reminder from Satyam Nursery. "
-        "We haven't seen you in 5 days. Your pending balance is ₹${notif.balance.toStringAsFixed(0)}. "
-        "Please clear it at your earliest convenience.";
+    String dateStr = DateFormat('dd MMM yyyy').format(notif.date);
+
+    String message = "Namaste! Yeh Satyam Nursery ki taraf se ek reminder hai. "
+        "$dateStr se aapse koi transactions nahi hui hai. "
+        "Aapki bakaya rashi ₹${notif.balance.toStringAsFixed(0)} hai. "
+        "Kripya jald se jald iska bhugtan karein.";
 
     Uri url;
     if (Platform.isAndroid) {

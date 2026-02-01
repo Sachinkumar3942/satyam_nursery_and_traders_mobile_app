@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:firebase_auth/firebase_auth.dart'; // Import Auth for Logout
 import 'package:satyam_nursery_and_traders/main.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
-import 'package:satyam_nursery_and_traders/services/bulk_upload_service.dart'; // Import for CSV Upload
+import 'package:satyam_nursery_and_traders/services/bulk_upload_service.dart';
 import 'package:satyam_nursery_and_traders/screens/collections/CollectionScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/RetailerScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/home/widgets/item_banner.dart';
@@ -33,8 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // --- 1. RUN INACTIVITY CHECK ON STARTUP ---
-    // Finds retailers inactive for 5 days & generates alerts
+    // 1. RUN INACTIVITY CHECK ON STARTUP
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DatabaseService>(context, listen: false).checkInactiveRetailers();
     });
@@ -44,6 +44,31 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _selectedIndex = index;
     });
+  }
+
+  // --- LOGOUT FUNCTION ---
+  void _handleLogout() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Logout"),
+        content: const Text("Are you sure you want to log out?"),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Cancel"),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx); // Close Dialog
+              await FirebaseAuth.instance.signOut();
+              // AuthWrapper in main.dart will automatically show LoginScreen
+            },
+            child: const Text("Logout", style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -74,26 +99,30 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
-          // --- 2. BULK IMPORT BUTTON ---
+          // --- 1. BULK IMPORT BUTTON ---
           IconButton(
             icon: const Icon(Icons.upload_file, color: Colors.white),
             tooltip: "Import CSV",
             onPressed: () async {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Reading file...")));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Opening File Picker..."), duration: Duration(seconds: 1)));
 
-              String result = await BulkUploadService().pickAndUploadFile();
-
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(result),
-                  backgroundColor: result.contains("Success") ? Colors.green : Colors.red,
-                  duration: const Duration(seconds: 4),
-                ));
+              try {
+                String result = await BulkUploadService().pickAndUploadFile();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(result),
+                    backgroundColor: result.contains("Success") ? Colors.green : Colors.red,
+                  ));
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
+                }
               }
             },
           ),
 
-          // --- 3. THEME TOGGLE ---
+          // --- 2. THEME TOGGLE ---
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
@@ -106,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          // --- 4. NOTIFICATION BELL (With Red Badge) ---
+          // --- 3. NOTIFICATION BELL ---
           StreamBuilder<List<NotificationModel>>(
               stream: Provider.of<DatabaseService>(context).getNotifications(),
               builder: (context, snapshot) {
@@ -127,7 +156,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               }
           ),
-          const SizedBox(width: 10),
+
+          // --- 4. LOGOUT BUTTON (NEW) ---
+          IconButton(
+            icon: const Icon(Icons.logout, color: Colors.white),
+            tooltip: "Logout",
+            onPressed: _handleLogout,
+          ),
+
+          const SizedBox(width: 5),
         ],
       ),
 
@@ -165,7 +202,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshotTrans.hasData) {
                   final now = DateTime.now();
                   for (var t in snapshotTrans.data!) {
-                    // Calculate Today's CERTIFIED Collection (Credit)
                     if (t.isCredit && t.isCertified &&
                         t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
                       todaysCollection += t.amount;

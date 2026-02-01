@@ -1,4 +1,7 @@
+import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
@@ -8,8 +11,12 @@ import 'package:satyam_nursery_and_traders/screens/retailers/widgets/entry_detai
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:telephony/telephony.dart';
-import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart'; // IMPORT THIS
-import 'dart:io';
+import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
+
+// --- PDF IMPORTS ---
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 class CustomerDetailScreen extends StatefulWidget {
   final RetailerModel retailer;
@@ -23,97 +30,294 @@ class CustomerDetailScreen extends StatefulWidget {
 class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   final Telephony telephony = Telephony.instance;
 
-  // 1. DIRECT CALL FUNCTION (Updated)
+  // 1. DIRECT CALL
   void _makePhoneCall(String phoneNumber) async {
-    // This connects the call immediately without opening the dial pad
     await FlutterPhoneDirectCaller.callNumber(phoneNumber);
   }
 
-  // 2. WHATSAPP FUNCTION
+  // 2. WHATSAPP
   void _sendWhatsAppReminder() async {
     if (widget.retailer.balance <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("No payment pending to remind!")),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No payment pending!")));
       return;
     }
+    String phone = widget.retailer.phone.replaceAll(RegExp(r'\D'), '');
+    if (!phone.startsWith('91')) phone = '91$phone';
+    String message = "Hello ${widget.retailer.name}, Your pending balance is ₹ ${widget.retailer.balance.toStringAsFixed(0)}. Please pay soon.";
 
-    String phone = widget.retailer.phone;
-    String name = widget.retailer.name;
-    String amount = widget.retailer.balance.toStringAsFixed(0);
-    String message = "Hello $name, Greetings from Satyam Nursery. Your pending balance is ₹ $amount. Please pay at your earliest convenience.";
+    Uri url = Platform.isAndroid
+        ? Uri.parse("whatsapp://send?phone=$phone&text=${Uri.encodeComponent(message)}")
+        : Uri.parse("https://wa.me/$phone?text=${Uri.encodeComponent(message)}");
 
-    String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-    if (!cleanPhone.startsWith('91')) {
-      cleanPhone = '91$cleanPhone';
-    }
+    if (await canLaunchUrl(url)) await launchUrl(url);
+    else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("WhatsApp not found")));
+  }
 
-    Uri whatsappUrl;
-    if (Platform.isAndroid) {
-      whatsappUrl = Uri.parse("whatsapp://send?phone=$cleanPhone&text=${Uri.encodeComponent(message)}");
-    } else {
-      whatsappUrl = Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encodeComponent(message)}");
-    }
-
+  // 3. SMS
+  void _sendBackgroundSms() async {
+    bool? perm = await telephony.requestPhoneAndSmsPermissions;
+    if (perm != true) return;
     try {
-      if (await canLaunchUrl(whatsappUrl)) {
-        await launchUrl(whatsappUrl);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("WhatsApp not installed or could not launch.")),
-        );
-      }
+      await telephony.sendSms(to: widget.retailer.phone, message: "Hello ${widget.retailer.name}, Pending Balance: ₹ ${widget.retailer.balance}", isMultipart: true);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("SMS Sent!"), backgroundColor: Colors.green));
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
+      final Uri smsUri = Uri(scheme: 'sms', path: widget.retailer.phone, queryParameters: {'body': "Pending Balance: ₹ ${widget.retailer.balance}"});
+      if (await canLaunchUrl(smsUri)) await launchUrl(smsUri);
     }
   }
 
-  // 3. SMS FUNCTION
-  void _sendBackgroundSms() async {
-    if (widget.retailer.balance <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("No payment pending to remind!")),
-      );
-      return;
+  // ==============================================================================
+  // 4. GENERATE PDF REPORT
+  // ==============================================================================
+  Future<void> _generatePdf(List<TransactionModel> transactions) async {
+    final pdf = pw.Document();
+    final font = await PdfGoogleFonts.robotoRegular();
+    final boldFont = await PdfGoogleFonts.robotoBold();
+
+    List<TransactionModel> chronoList = List.from(transactions);
+    chronoList.sort((a, b) => a.date.compareTo(b.date));
+
+    Map<String, double> balanceMap = {};
+    double runningBal = 0;
+    double grandTotalDebit = 0;
+    double grandTotalCredit = 0;
+
+    for (var t in chronoList) {
+      if (t.isCredit) {
+        runningBal -= t.amount;
+        grandTotalCredit += t.amount;
+      } else {
+        runningBal += t.amount;
+        grandTotalDebit += t.amount;
+      }
+      balanceMap[t.id] = runningBal;
     }
 
-    bool? permissionsGranted = await telephony.requestPhoneAndSmsPermissions;
-    if (permissionsGranted != true) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("SMS Permission Denied")));
-      return;
+    double grandNetBalance = grandTotalDebit - grandTotalCredit;
+
+    List<TransactionModel> displayList = List.from(transactions);
+    displayList.sort((a, b) => b.date.compareTo(a.date));
+
+    Map<String, List<TransactionModel>> grouped = {};
+    for (var t in displayList) {
+      String key = DateFormat('MMMM yyyy').format(t.date);
+      if (!grouped.containsKey(key)) grouped[key] = [];
+      grouped[key]!.add(t);
     }
 
-    String amount = widget.retailer.balance.toStringAsFixed(0);
-    String name = widget.retailer.name;
-    String message = "Hello $name, Greetings from Satyam Nursery. Your pending balance is Rs. $amount. Please pay soon.";
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        theme: pw.ThemeData.withFont(base: font, bold: boldFont),
+        build: (pw.Context context) {
+          List<pw.Widget> widgets = [];
 
-    try {
-      await telephony.sendSms(
-        to: widget.retailer.phone,
-        message: message,
-        isMultipart: true,
-      );
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("SMS Sent Successfully!"), backgroundColor: Colors.green),
-      );
-    } catch (e) {
-      final Uri smsLaunchUri = Uri(
-        scheme: 'sms',
-        path: widget.retailer.phone,
-        queryParameters: <String, String>{'body': message},
-      );
-      if (await canLaunchUrl(smsLaunchUri)) await launchUrl(smsLaunchUri);
-    }
+          widgets.add(pw.Header(
+            level: 0,
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text("SATYAM TRADERS", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+                pw.Text("Statement", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+              ],
+            ),
+          ));
+
+          widgets.add(pw.Container(
+              padding: const pw.EdgeInsets.all(12),
+              decoration: pw.BoxDecoration(
+                border: pw.Border.all(color: PdfColors.grey400),
+                color: PdfColors.grey100,
+                borderRadius: pw.BorderRadius.circular(4),
+              ),
+              child: pw.Row(
+                  mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                  children: [
+                    pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                      pw.Text("Customer: ${widget.retailer.name}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                      pw.Text("Phone: ${widget.retailer.phone}"),
+                      pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+                    ]),
+                    pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                      pw.Row(children: [
+                        pw.Text("Total Debit: ", style: const pw.TextStyle(fontSize: 10)),
+                        pw.Text("₹ ${grandTotalDebit.toStringAsFixed(0)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
+                      ]),
+                      pw.Row(children: [
+                        pw.Text("Total Credit: ", style: const pw.TextStyle(fontSize: 10)),
+                        pw.Text("₹ ${grandTotalCredit.toStringAsFixed(0)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
+                      ]),
+                      pw.SizedBox(height: 4),
+                      pw.Text(
+                          "Net Due: ₹ ${grandNetBalance.abs().toStringAsFixed(0)} ${grandNetBalance >= 0 ? 'Dr' : 'Cr'}",
+                          style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: grandNetBalance >= 0 ? PdfColors.red900 : PdfColors.green900)
+                      ),
+                    ]),
+                  ]
+              )
+          ));
+          widgets.add(pw.SizedBox(height: 20));
+
+          grouped.forEach((month, monthTrans) {
+            double mDebit = 0;
+            double mCredit = 0;
+
+            List<pw.TableRow> tableRows = [
+              pw.TableRow(
+                  decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+                  children: [
+                    _buildPdfCell("Date", isHeader: true),
+                    _buildPdfCell("Details", isHeader: true),
+                    _buildPdfCell("Debit (-)", isHeader: true, alignRight: true),
+                    _buildPdfCell("Credit (+)", isHeader: true, alignRight: true),
+                    _buildPdfCell("Bal", isHeader: true, alignRight: true),
+                  ]
+              )
+            ];
+
+            for(var t in monthTrans) {
+              if (t.isCredit) mCredit += t.amount;
+              else mDebit += t.amount;
+
+              double bal = balanceMap[t.id] ?? 0;
+
+              pw.Widget detailsWidget = pw.Text(t.details);
+
+              if (t.imagePath.isNotEmpty) {
+                pw.Widget iconWidget;
+                if (t.imagePath.startsWith('http')) {
+                  iconWidget = pw.UrlLink(
+                      destination: t.imagePath,
+                      child: pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          decoration: pw.BoxDecoration(color: PdfColors.blue100, borderRadius: pw.BorderRadius.circular(4)),
+                          child: pw.Text("IMG ↗", style: pw.TextStyle(color: PdfColors.blue900, fontSize: 8, fontWeight: pw.FontWeight.bold))
+                      )
+                  );
+                } else {
+                  try {
+                    final imageBytes = base64Decode(t.imagePath);
+                    iconWidget = pw.Container(
+                        height: 12, width: 12,
+                        decoration: pw.BoxDecoration(
+                            border: pw.Border.all(color: PdfColors.blue),
+                            shape: pw.BoxShape.circle,
+                            image: pw.DecorationImage(image: pw.MemoryImage(imageBytes), fit: pw.BoxFit.cover)
+                        )
+                    );
+                  } catch (e) {
+                    iconWidget = pw.Text("");
+                  }
+                }
+                detailsWidget = pw.Row(
+                    children: [
+                      pw.Expanded(child: pw.Text(t.details)),
+                      pw.SizedBox(width: 4),
+                      iconWidget
+                    ]
+                );
+              }
+
+              tableRows.add(
+                  pw.TableRow(
+                      children: [
+                        _buildPdfCell(DateFormat('dd-MMM').format(t.date)),
+                        pw.Padding(padding: const pw.EdgeInsets.all(5), child: detailsWidget),
+                        _buildPdfCell(t.isCredit ? "" : "${t.amount.toStringAsFixed(0)}", alignRight: true),
+                        _buildPdfCell(t.isCredit ? "${t.amount.toStringAsFixed(0)}" : "", alignRight: true),
+                        _buildPdfCell("${bal.abs().toStringAsFixed(0)} ${bal >= 0 ? 'Dr':'Cr'}", alignRight: true),
+                      ]
+                  )
+              );
+            }
+
+            double mNet = mDebit - mCredit;
+
+            widgets.add(pw.SizedBox(height: 10));
+            widgets.add(pw.Text(month, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.blue800)));
+            widgets.add(pw.SizedBox(height: 4));
+
+            widgets.add(pw.Table(
+                border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+                columnWidths: {
+                  0: const pw.FlexColumnWidth(2),
+                  1: const pw.FlexColumnWidth(4),
+                  2: const pw.FlexColumnWidth(2),
+                  3: const pw.FlexColumnWidth(2),
+                  4: const pw.FlexColumnWidth(2.5),
+                },
+                children: tableRows
+            ));
+
+            widgets.add(pw.Container(
+                color: PdfColors.grey100,
+                padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.end,
+                    children: [
+                      pw.Text("Month Total:  ", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      pw.Text("Debit: ${mDebit.toStringAsFixed(0)}   ", style: pw.TextStyle(color: PdfColors.red, fontSize: 10)),
+                      pw.Text("Credit: ${mCredit.toStringAsFixed(0)}   ", style: pw.TextStyle(color: PdfColors.green, fontSize: 10)),
+                      pw.Text("Net: ${mNet.abs().toStringAsFixed(0)} ${mNet>=0?'Dr':'Cr'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                    ]
+                )
+            ));
+          });
+
+          return widgets;
+        },
+      ),
+    );
+
+    await Printing.layoutPdf(
+      onLayout: (PdfPageFormat format) async => pdf.save(),
+      name: 'Statement_${widget.retailer.name}.pdf',
+    );
+  }
+
+  pw.Widget _buildPdfCell(String text, {bool isHeader = false, bool alignRight = false}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.all(5),
+      child: pw.Text(
+        text,
+        textAlign: alignRight ? pw.TextAlign.right : pw.TextAlign.left,
+        style: pw.TextStyle(
+          fontSize: isHeader ? 10 : 9,
+          fontWeight: isHeader ? pw.FontWeight.bold : pw.FontWeight.normal,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context, listen: false);
 
+    // --- THEME VARIABLES ---
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final scaffoldColor = theme.scaffoldBackgroundColor;
+    final appBarColor = theme.appBarTheme.backgroundColor;
+    final cardColor = theme.cardColor;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    // FIX: ADD ! TO FORCE NON-NULLABLE COLOR
+    final Color subTextColor = isDark ? Colors.grey[400]! : Colors.grey[600]!;
+
+    final dateHeaderColor = isDark ? Colors.grey[800] : Colors.grey[300];
+    final dateHeaderText = isDark ? Colors.white70 : Colors.black54;
+
+    // Chips for amounts (Nullable is fine here for decoration)
+    final greenBg = isDark ? Colors.green[900]!.withOpacity(0.3) : Colors.green[50];
+    final redBg = isDark ? Colors.red[900]!.withOpacity(0.3) : Colors.red[50];
+    final greenText = isDark ? Colors.greenAccent : Colors.green[800];
+    final redText = isDark ? Colors.redAccent : Colors.red[800];
+
     return Scaffold(
-      backgroundColor: Colors.grey[100],
+      backgroundColor: scaffoldColor,
       appBar: AppBar(
-        backgroundColor: Colors.blue[900],
+        backgroundColor: appBarColor,
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: Colors.white),
@@ -165,18 +369,18 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         children: [
           // --- TOP SUMMARY ---
           Container(
-            color: Colors.blue[900],
+            color: appBarColor,
             padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
             child: Container(
               padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+              decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(8)),
               child: Column(
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(widget.retailer.balance >= 0 ? "You will get" : "You will give",
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: textColor)),
                       Text(
                         "₹ ${widget.retailer.balance.abs().toStringAsFixed(0)}",
                         style: TextStyle(
@@ -198,7 +402,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       children: [
                         const Icon(Icons.calendar_today, size: 16, color: Colors.blue),
                         const SizedBox(width: 8),
-                        const Expanded(child: Text("Set collection reminder", style: TextStyle(color: Colors.black54))),
+                        Expanded(child: Text("Set collection reminder", style: TextStyle(color: subTextColor))),
                         Text("SET DATE", style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold, fontSize: 12)),
                       ],
                     ),
@@ -210,14 +414,25 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 
           // --- ACTION BUTTONS ---
           Container(
-            color: Colors.white,
+            color: cardColor,
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                _buildActionIcon(Icons.picture_as_pdf, "Report", () {}),
-                _buildActionIcon(Icons.facebook , "WhatsApp", _sendWhatsAppReminder),
-                _buildActionIcon(Icons.sms, "SMS", _sendBackgroundSms),
+                StreamBuilder<List<TransactionModel>>(
+                    stream: dbService.getTransactions(widget.retailer.id),
+                    builder: (context, snapshot) {
+                      return _buildActionIcon(Icons.picture_as_pdf, "Report", () {
+                        if (snapshot.hasData && snapshot.data!.isNotEmpty) {
+                          _generatePdf(snapshot.data!);
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+                        }
+                      }, subTextColor);
+                    }
+                ),
+                _buildActionIcon(Icons.chat, "WhatsApp", _sendWhatsAppReminder, subTextColor),
+                _buildActionIcon(Icons.sms, "SMS", _sendBackgroundSms, subTextColor),
               ],
             ),
           ),
@@ -232,7 +447,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
 
                 final transactions = snapshot.data ?? [];
-                if (transactions.isEmpty) return const Center(child: Text("No entries yet."));
+                if (transactions.isEmpty) return Center(child: Text("No entries yet.", style: TextStyle(color: subTextColor)));
 
                 double runningBal = widget.retailer.balance;
 
@@ -262,16 +477,16 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: Center(
                                 child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                    decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(12)),
+                                    decoration: BoxDecoration(color: dateHeaderColor, borderRadius: BorderRadius.circular(12)),
                                     child: Text(DateFormat('dd MMM yy').format(item.date),
-                                        style: const TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.bold)))),
+                                        style: TextStyle(fontSize: 12, color: dateHeaderText, fontWeight: FontWeight.bold)))),
                           ),
                         InkWell(
                           onTap: () {
                             Navigator.push(context, MaterialPageRoute(builder: (context) => EntryDetailScreen(transaction: item, customerName: widget.retailer.name)));
                           },
                           child: Container(
-                            color: Colors.white,
+                            color: cardColor,
                             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -279,27 +494,27 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                                    Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
                                     const SizedBox(height: 4),
-                                    Text("Bal. ₹ ${currentRowBal.toStringAsFixed(0)}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                    Text("Bal. ₹ ${currentRowBal.toStringAsFixed(0)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
                                     const SizedBox(height: 4),
-                                    Text(item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details, style: const TextStyle(fontSize: 14, color: Colors.black54)),
+                                    Text(item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details, style: TextStyle(fontSize: 14, color: subTextColor)),
                                   ],
                                 ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: item.isCredit ? Colors.green[50] : Colors.red[50],
+                                    color: item.isCredit ? greenBg : redBg,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text("₹ ${item.amount.toStringAsFixed(0)}",
-                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? Colors.green[800] : Colors.red[800])),
+                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                        Divider(height: 1, color: Colors.grey[200]),
+                        Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey[200]),
                       ],
                     );
                   },
@@ -311,7 +526,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
           // --- BOTTOM BUTTONS ---
           Container(
             padding: const EdgeInsets.all(12),
-            color: Colors.white,
+            color: cardColor,
             child: Row(
               children: [
                 Expanded(
@@ -343,14 +558,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
-  Widget _buildActionIcon(IconData icon, String label, VoidCallback onTap) {
+  Widget _buildActionIcon(IconData icon, String label, VoidCallback onTap, Color iconColor) {
     return InkWell(
       onTap: onTap,
       child: Column(
         children: [
-          Icon(icon, color: Colors.grey[700], size: 24),
+          Icon(icon, color: iconColor, size: 24),
           const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
+          Text(label, style: TextStyle(fontSize: 12, color: iconColor)),
         ],
       ),
     );

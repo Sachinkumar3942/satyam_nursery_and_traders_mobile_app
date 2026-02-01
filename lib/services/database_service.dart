@@ -257,7 +257,7 @@ class DatabaseService {
           'retailerId': doc.id,
           'retailerPhone': data['phone'] ?? '',
           'balance': balance,
-          'date': FieldValue.serverTimestamp(),
+          'date': lastTs,
           'isRead': false,
         });
         hasUpdates = true;
