@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:firebase_auth/firebase_auth.dart'; // Import Auth for Logout
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:satyam_nursery_and_traders/main.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
@@ -13,6 +14,8 @@ import 'package:satyam_nursery_and_traders/screens/retailers/RetailerScreen.dart
 import 'package:satyam_nursery_and_traders/screens/home/widgets/item_banner.dart';
 import 'package:satyam_nursery_and_traders/screens/home/widgets/retailer.dart';
 import 'package:satyam_nursery_and_traders/screens/notifications/NotificationScreen.dart';
+import 'package:satyam_nursery_and_traders/screens/profile/ShopProfileScreen.dart';
+import 'package:satyam_nursery_and_traders/screens/chatbot/ChatbotScreen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -34,7 +37,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // 1. RUN INACTIVITY CHECK ON STARTUP
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DatabaseService>(context, listen: false).checkInactiveRetailers();
     });
@@ -46,7 +48,6 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  // --- LOGOUT FUNCTION ---
   void _handleLogout() {
     showDialog(
       context: context,
@@ -54,15 +55,11 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text("Logout"),
         content: const Text("Are you sure you want to log out?"),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text("Cancel"),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
           TextButton(
             onPressed: () async {
-              Navigator.pop(ctx); // Close Dialog
+              Navigator.pop(ctx);
               await FirebaseAuth.instance.signOut();
-              // AuthWrapper in main.dart will automatically show LoginScreen
             },
             child: const Text("Logout", style: TextStyle(color: Colors.red)),
           ),
@@ -71,15 +68,46 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _handleImport() async {
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Opening File Picker..."), duration: Duration(seconds: 1)));
+
+    try {
+      String result = await BulkUploadService().pickAndUploadFile();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(result),
+          backgroundColor: result.contains("Success") ? Colors.green : Colors.red,
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
+      }
+    }
+  }
+
+  void _openChatbot() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => const FractionallySizedBox(
+        heightFactor: 0.75,
+        child: ChatbotScreen(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     final List<Widget> pages = [
       _buildHomeBody(context),
       const CollectionScreen(),
       const RetailerScreen(),
     ];
+
+    bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -88,41 +116,35 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
         elevation: 0,
         leading: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Image.asset('assets/images/logosnt.png', errorBuilder: (c, o, s) => const Icon(Icons.store, color: Colors.white)),
+          padding: const EdgeInsets.all(8.0),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.asset(
+              'assets/images/logoSmart-Bahi.png',
+              fit: BoxFit.cover,
+              errorBuilder: (c, o, s) => const Icon(Icons.store, color: Colors.white),
+            ),
+          ),
         ),
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text("Satyam Nursery", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
-            Text("Wholesale & Traders", style: TextStyle(fontSize: 10, color: Colors.white70)),
-          ],
+        title: StreamBuilder<DocumentSnapshot>(
+          stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
+          builder: (context, snapshot) {
+            String displayName = "Smart-Bahi";
+
+            if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
+              final data = snapshot.data!.data() as Map<String, dynamic>;
+              if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) {
+                displayName = data['ownerName'];
+              }
+            }
+
+            return Text(
+              displayName,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
+            );
+          },
         ),
         actions: [
-          // --- 1. BULK IMPORT BUTTON ---
-          IconButton(
-            icon: const Icon(Icons.upload_file, color: Colors.white),
-            tooltip: "Import CSV",
-            onPressed: () async {
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Opening File Picker..."), duration: Duration(seconds: 1)));
-
-              try {
-                String result = await BulkUploadService().pickAndUploadFile();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(result),
-                    backgroundColor: result.contains("Success") ? Colors.green : Colors.red,
-                  ));
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
-                }
-              }
-            },
-          ),
-
-          // --- 2. THEME TOGGLE ---
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
@@ -134,8 +156,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: Colors.white
             ),
           ),
-
-          // --- 3. NOTIFICATION BELL ---
           StreamBuilder<List<NotificationModel>>(
               stream: Provider.of<DatabaseService>(context).getNotifications(),
               builder: (context, snapshot) {
@@ -143,11 +163,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshot.hasData) {
                   unreadCount = snapshot.data!.where((n) => !n.isRead).length;
                 }
-
                 return IconButton(
-                  onPressed: () {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationScreen()));
-                  },
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationScreen())),
                   icon: Badge(
                     label: Text(unreadCount.toString()),
                     isLabelVisible: unreadCount > 0,
@@ -156,19 +173,102 @@ class _HomeScreenState extends State<HomeScreen> {
                 );
               }
           ),
-
-          // --- 4. LOGOUT BUTTON (NEW) ---
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.white),
-            tooltip: "Logout",
-            onPressed: _handleLogout,
+          Builder(
+            builder: (context) => IconButton(
+              icon: const Icon(Icons.menu, color: Colors.white),
+              onPressed: () => Scaffold.of(context).openEndDrawer(),
+            ),
           ),
-
           const SizedBox(width: 5),
         ],
       ),
 
+      endDrawer: Drawer(
+        child: Column(
+          children: [
+            StreamBuilder<DocumentSnapshot>(
+                stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
+                builder: (context, snapshot) {
+                  String shopName = "Satyam Nursery";
+                  String shopPhone = "Owner";
+
+                  if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
+                    final data = snapshot.data!.data() as Map<String, dynamic>;
+                    if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) shopName = data['ownerName'];
+                    if (data['shopPhone'] != null && data['shopPhone'].toString().trim().isNotEmpty) shopPhone = data['shopPhone'];
+                  }
+
+                  return DrawerHeader(
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.grey[900] : Colors.blue[900],
+                    ),
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 50, height: 50,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white,
+                                  image: DecorationImage(image: AssetImage('assets/images/logoSmart-Bahi.png'), fit: BoxFit.contain),
+                                ),
+                              ),
+                              const SizedBox(width: 15),
+                              const Text("Smart-Bahi", style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(shopName, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                            Text(shopPhone, style: const TextStyle(color: Colors.white70, fontSize: 14)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }
+            ),
+            ListTile(
+              leading: const Icon(Icons.person),
+              title: const Text("My Profile"),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(context, MaterialPageRoute(builder: (context) => const ShopProfileScreen()));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.upload_file),
+              title: const Text("Import CSV/PDF"),
+              onTap: _handleImport,
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.logout, color: Colors.red),
+              title: const Text("Logout", style: TextStyle(color: Colors.red)),
+              onTap: _handleLogout,
+            ),
+          ],
+        ),
+      ),
+
       body: pages[_selectedIndex],
+
+      // --- FLOATING ACTION BUTTON ---
+      // Removed the Chat FAB. Now only shows "Add Customer" on Retailer Tab.
+      floatingActionButton: _selectedIndex == 2
+          ? FloatingActionButton.extended(
+        backgroundColor: Colors.red[800],
+        icon: const Icon(Icons.person_add, color: Colors.white),
+        label: const Text("ADD CUSTOMER", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        onPressed: () => _showAddRetailerDialog(context, Provider.of<DatabaseService>(context, listen: false)),
+      )
+          : null, // Hidden on Dashboard
 
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
@@ -194,7 +294,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return SingleChildScrollView(
       child: Column(
         children: [
-          // 1. DASHBOARD SUMMARY CARDS
           StreamBuilder<List<TransactionModel>>(
               stream: dbService.getAllTransactions(),
               builder: (context, snapshotTrans) {
@@ -257,7 +356,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
           const SizedBox(height: 20),
 
-          // 2. BANNERS SLIDER
           SizedBox(
             height: 160,
             child: PageView(
@@ -286,7 +384,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
 
-          // 3. QUICK ACTIONS
+          // --- QUICK ACTIONS ---
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Row(
@@ -294,17 +392,14 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () => setState(() => _selectedIndex = 2)),
                 _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
-                _buildQuickAction(Icons.picture_as_pdf, "Reports", Colors.red, () {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Feature coming soon!")));
-                }),
-                _buildQuickAction(Icons.settings, "Settings", Colors.grey, () {}),
+                // UPDATED "HELP" BUTTON INSTEAD OF REPORTS
+                _buildQuickAction(Icons.chat_bubble, "Help", Colors.blueGrey, _openChatbot),
               ],
             ),
           ),
 
           const Divider(),
 
-          // 4. RETAILERS LIST (Horizontal Preview)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
             title: Text("My Retailers",
@@ -356,11 +451,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // --- HELPER WIDGETS ---
-
   Widget _buildSummaryCard(String title, String amount, IconData icon, Color iconColor) {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
-
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -404,7 +496,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildQuickAction(IconData icon, String label, Color color, VoidCallback onTap) {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
-
     return InkWell(
       onTap: onTap,
       child: Column(
@@ -423,6 +514,40 @@ class _HomeScreenState extends State<HomeScreen> {
               fontWeight: FontWeight.w500,
               color: isDark ? Colors.white70 : Colors.black87
           )),
+        ],
+      ),
+    );
+  }
+
+  void _showAddRetailerDialog(BuildContext context, DatabaseService db) {
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final addressCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("Add New Customer"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: "Name", icon: Icon(Icons.person))),
+            TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: "Phone Number", icon: Icon(Icons.phone))),
+            TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: "Address", icon: Icon(Icons.location_on))),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+          ElevatedButton(
+            onPressed: () {
+              if (nameCtrl.text.isNotEmpty && phoneCtrl.text.isNotEmpty) {
+                db.addRetailer(nameCtrl.text, phoneCtrl.text, addressCtrl.text);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Customer Added!")));
+              }
+            },
+            child: const Text("Save"),
+          ),
         ],
       ),
     );

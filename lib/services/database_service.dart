@@ -269,6 +269,21 @@ class DatabaseService {
     }
   }
 
+  // 1. Get Profile Data
+  Stream<DocumentSnapshot> getShopProfile() {
+    return _db.collection('shops').doc(shopId).snapshots();
+  }
+
+  // 2. Update Profile Data
+  Future<void> updateShopProfile({required String name, required String phone, required String address}) async {
+    await _db.collection('shops').doc(shopId).set({
+      'ownerName': name,
+      'shopPhone': phone,
+      'shopAddress': address,
+      'lastUpdated': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true)); // Merge ensures we don't wipe other data
+  }
+
   Stream<List<NotificationModel>> getNotifications() {
     return _db
         .collection('shops')
