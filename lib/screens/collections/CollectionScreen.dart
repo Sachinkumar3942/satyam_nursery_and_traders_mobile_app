@@ -236,6 +236,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
       ),
 
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         backgroundColor: isDark ? Colors.blueAccent : Colors.blue[900],
         onPressed: () => _showScheduleDialog(context, dbService),
         icon: const Icon(Icons.schedule, color: Colors.white),

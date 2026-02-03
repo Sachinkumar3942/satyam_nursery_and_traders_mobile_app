@@ -303,6 +303,42 @@ class DatabaseService {
     }, SetOptions(merge: true));
   }
 
+  // --- DELETE RETAILER & ALL HISTORY ---
+  Future<void> deleteRetailer(String retailerId) async {
+    try {
+      WriteBatch batch = _db.batch();
+
+      // 1. Get all transactions for this retailer
+      var transSnapshot = await _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: retailerId)
+          .get();
+
+      // 2. Queue delete for every transaction
+      for (var doc in transSnapshot.docs) {
+        batch.delete(doc.reference);
+      }
+
+      // 3. Queue delete for the retailer profile itself
+      DocumentReference retailerRef = _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('retailers')
+          .doc(retailerId);
+
+      batch.delete(retailerRef);
+
+      // 4. Commit all deletions at once
+      await batch.commit();
+
+    } catch (e) {
+      print("Error deleting retailer: $e");
+      rethrow; // Pass error to UI
+    }
+  }
+
   // --- DELETE NOTIFICATION (Updated with shopId) ---
   Future<void> deleteNotification(String id) async {
     try {

@@ -439,6 +439,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
       ),
 
       floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
         backgroundColor: Colors.red[800],
         icon: const Icon(Icons.person_add, color: Colors.white),
         label: const Text("ADD CUSTOMER", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
