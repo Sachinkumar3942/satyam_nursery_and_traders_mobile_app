@@ -88,14 +88,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openChatbot() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => const FractionallySizedBox(
-        heightFactor: 0.75,
-        child: ChatbotScreen(),
-      ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const ChatbotScreen()),
     );
   }
 

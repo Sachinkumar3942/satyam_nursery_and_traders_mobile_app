@@ -9,6 +9,7 @@ import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/customer_profile_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/entry_detail_screen.dart';
 import 'package:intl/intl.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:telephony/telephony.dart';
 import 'package:flutter_phone_direct_caller/flutter_phone_direct_caller.dart';
@@ -36,14 +37,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   // 2. WHATSAPP
-  void _sendWhatsAppReminder() async {
-    if (widget.retailer.balance <= 0) {
+  void _sendWhatsAppReminder(double currentBalance) async {
+    if (currentBalance <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No payment pending!")));
       return;
     }
     String phone = widget.retailer.phone.replaceAll(RegExp(r'\D'), '');
     if (!phone.startsWith('91')) phone = '91$phone';
-    String message = "Hello ${widget.retailer.name}, Your pending balance is ₹ ${widget.retailer.balance.toStringAsFixed(0)}. Please pay soon.";
+    String message = "Hello ${widget.retailer.name}, Your pending balance is ₹ ${currentBalance.toStringAsFixed(0)}. Please pay soon.";
 
     Uri url = Platform.isAndroid
         ? Uri.parse("whatsapp://send?phone=$phone&text=${Uri.encodeComponent(message)}")
@@ -54,14 +55,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   // 3. SMS
-  void _sendBackgroundSms() async {
+  void _sendBackgroundSms(double currentBalance) async {
     bool? perm = await telephony.requestPhoneAndSmsPermissions;
     if (perm != true) return;
     try {
-      await telephony.sendSms(to: widget.retailer.phone, message: "Hello ${widget.retailer.name}, Pending Balance: ₹ ${widget.retailer.balance}", isMultipart: true);
+      await telephony.sendSms(to: widget.retailer.phone, message: "Hello ${widget.retailer.name}, Pending Balance: ₹ $currentBalance", isMultipart: true);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("SMS Sent!"), backgroundColor: Colors.green));
     } catch (e) {
-      final Uri smsUri = Uri(scheme: 'sms', path: widget.retailer.phone, queryParameters: {'body': "Pending Balance: ₹ ${widget.retailer.balance}"});
+      final Uri smsUri = Uri(scheme: 'sms', path: widget.retailer.phone, queryParameters: {'body': "Pending Balance: ₹ $currentBalance"});
       if (await canLaunchUrl(smsUri)) await launchUrl(smsUri);
     }
   }
@@ -302,7 +303,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final appBarColor = theme.appBarTheme.backgroundColor;
     final cardColor = theme.cardColor;
     final textColor = isDark ? Colors.white : Colors.black87;
-    // FIX: ADD ! TO FORCE NON-NULLABLE COLOR
+    // Fix: Force non-nullable color
     final Color subTextColor = isDark ? Colors.grey[400]! : Colors.grey[600]!;
 
     final dateHeaderColor = isDark ? Colors.grey[800] : Colors.grey[300];
@@ -314,151 +315,201 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final greenText = isDark ? Colors.greenAccent : Colors.green[800];
     final redText = isDark ? Colors.redAccent : Colors.red[800];
 
-    return Scaffold(
-      backgroundColor: scaffoldColor,
-      appBar: AppBar(
-        backgroundColor: appBarColor,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        titleSpacing: 0,
-        title: InkWell(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => CustomerProfileScreen(retailer: widget.retailer)),
-            );
-          },
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: Colors.white,
-                child: Text(
-                  widget.retailer.name.isNotEmpty ? widget.retailer.name[0].toUpperCase() : "C",
-                  style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.retailer.name,
-                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const Text("View settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.call, color: Colors.white),
-            onPressed: () => _makePhoneCall(widget.retailer.phone),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // --- TOP SUMMARY ---
-          Container(
-            color: appBarColor,
-            padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(8)),
-              child: Column(
+    return StreamBuilder<List<TransactionModel>>(
+      stream: dbService.getTransactions(widget.retailer.id),
+      builder: (context, snapshot) {
+        // --- 1. HANDLE LOADING/ERROR ---
+        if (snapshot.hasError) return Scaffold(appBar: AppBar(), body: Center(child: Text("Error: ${snapshot.error}")));
+        if (snapshot.connectionState == ConnectionState.waiting) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
+
+        final transactions = snapshot.data ?? [];
+
+        // =========================================================
+        // FIX: PRE-CALCULATE BALANCES TO PREVENT SCROLL DRIFT
+        // =========================================================
+
+        // Step A: Calculate True Live Balance
+        double liveBalance = 0;
+        for (var t in transactions) {
+          if (t.isCredit) liveBalance -= t.amount;
+          else liveBalance += t.amount;
+        }
+
+        // Step B: Calculate Row-by-Row Balance (Newest -> Oldest)
+        List<double> rowBalances = [];
+        double tempBal = liveBalance;
+
+        for (var item in transactions) {
+          rowBalances.add(tempBal); // Store balance for this row
+
+          // Reverse math to get balance BEFORE this transaction
+          if (item.isCredit) tempBal += item.amount;
+          else tempBal -= item.amount;
+        }
+
+        return Scaffold(
+          backgroundColor: scaffoldColor,
+          appBar: AppBar(
+            backgroundColor: appBarColor,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back, color: Colors.white),
+              onPressed: () => Navigator.pop(context),
+            ),
+            titleSpacing: 0,
+            title: InkWell(
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => CustomerProfileScreen(retailer: widget.retailer)),
+                );
+              },
+              child: Row(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(widget.retailer.balance >= 0 ? "You will get" : "You will give",
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: textColor)),
-                      Text(
-                        "₹ ${widget.retailer.balance.abs().toStringAsFixed(0)}",
-                        style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.bold,
-                            color: widget.retailer.balance >= 0 ? Colors.red : Colors.green),
-                      ),
-                    ],
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: Colors.white,
+                    child: Text(
+                      widget.retailer.name.isNotEmpty ? widget.retailer.name[0].toUpperCase() : "C",
+                      style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold),
+                    ),
                   ),
-                  const Divider(height: 24),
-                  InkWell(
-                    onTap: () async {
-                      DateTime? picked = await showDatePicker(
-                          context: context, initialDate: DateTime.now(), firstDate: DateTime.now(), lastDate: DateTime(2100));
-                      if (picked != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Reminder set for ${DateFormat('dd MMM').format(picked)}")));
-                      }
-                    },
-                    child: Row(
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.calendar_today, size: 16, color: Colors.blue),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text("Set collection reminder", style: TextStyle(color: subTextColor))),
-                        Text("SET DATE", style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold, fontSize: 12)),
+                        Text(
+                          widget.retailer.name,
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const Text("View settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
                       ],
                     ),
-                  )
+                  ),
                 ],
               ),
             ),
-          ),
-
-          // --- ACTION BUTTONS ---
-          Container(
-            color: cardColor,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                StreamBuilder<List<TransactionModel>>(
-                    stream: dbService.getTransactions(widget.retailer.id),
-                    builder: (context, snapshot) {
-                      return _buildActionIcon(Icons.picture_as_pdf, "Report", () {
-                        if (snapshot.hasData && snapshot.data!.isNotEmpty) {
-                          _generatePdf(snapshot.data!);
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
-                        }
-                      }, subTextColor);
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.call, color: Colors.white),
+                onPressed: () => _makePhoneCall(widget.retailer.phone),
+              ),
+              // FIX BUTTON
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Colors.white),
+                onSelected: (value) async {
+                  if (value == 'fix') {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Recalculating... please wait")));
+                    await dbService.recalculateBalance(widget.retailer.id);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Balance synchronized successfully!")));
                     }
-                ),
-                _buildActionIcon(Icons.chat, "WhatsApp", _sendWhatsAppReminder, subTextColor),
-                _buildActionIcon(Icons.sms, "SMS", _sendBackgroundSms, subTextColor),
-              ],
-            ),
+                  }
+                },
+                itemBuilder: (BuildContext context) {
+                  return [
+                    const PopupMenuItem<String>(
+                      value: 'fix',
+                      child: Row(children: [Icon(Icons.build_circle, color: Colors.orange), SizedBox(width: 8), Text("Fix/Recalculate Balance")]),
+                    ),
+                  ];
+                },
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
+          body: Column(
+            children: [
+              // --- TOP SUMMARY ---
+              Container(
+                color: appBarColor,
+                padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(8)),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              liveBalance >= 0 ? "You will get" : "You will give",
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: textColor),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            flex: 2,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                "₹ ${liveBalance.abs().toStringAsFixed(0)}",
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: liveBalance >= 0 ? Colors.red : Colors.green,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 24),
+                      InkWell(
+                        onTap: () async {
+                          DateTime? picked = await showDatePicker(
+                              context: context, initialDate: DateTime.now(), firstDate: DateTime.now(), lastDate: DateTime(2100));
+                          if (picked != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Reminder set for ${DateFormat('dd MMM').format(picked)}")));
+                          }
+                        },
+                        child: Row(
+                          children: [
+                            const Icon(Icons.calendar_today, size: 16, color: Colors.blue),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text("Set collection reminder", style: TextStyle(color: subTextColor))),
+                            Text("SET DATE", style: TextStyle(color: Colors.blue[900], fontWeight: FontWeight.bold, fontSize: 12)),
+                          ],
+                        ),
+                      )
+                    ],
+                  ),
+                ),
+              ),
 
-          // --- TRANSACTION LIST ---
-          Expanded(
-            child: StreamBuilder<List<TransactionModel>>(
-              stream: dbService.getTransactions(widget.retailer.id),
-              builder: (context, snapshot) {
-                if (snapshot.hasError) return Center(child: Text("Error: ${snapshot.error}", style: const TextStyle(color: Colors.red)));
-                if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+              // --- ACTION BUTTONS ---
+              Container(
+                color: cardColor,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _buildActionIcon(Icons.picture_as_pdf, "Report", () {
+                      if (transactions.isNotEmpty) {
+                        _generatePdf(transactions);
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+                      }
+                    }, subTextColor),
+                    _buildActionIcon(FontAwesomeIcons.whatsapp, "WhatsApp", () => _sendWhatsAppReminder(liveBalance), subTextColor),
+                    _buildActionIcon(Icons.sms, "SMS", () => _sendBackgroundSms(liveBalance), subTextColor),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
 
-                final transactions = snapshot.data ?? [];
-                if (transactions.isEmpty) return Center(child: Text("No entries yet.", style: TextStyle(color: subTextColor)));
-
-                double runningBal = widget.retailer.balance;
-
-                return ListView.builder(
+              // --- TRANSACTION LIST ---
+              Expanded(
+                child: transactions.isEmpty
+                    ? Center(child: Text("No entries yet.", style: TextStyle(color: subTextColor)))
+                    : ListView.builder(
                   itemCount: transactions.length,
                   itemBuilder: (context, index) {
                     final item = transactions[index];
-                    double currentRowBal = runningBal;
-
-                    if (item.isCredit) runningBal += item.amount;
-                    else runningBal -= item.amount;
+                    final double displayRowBal = rowBalances[index];
 
                     bool showHeader = false;
                     if (index == 0) {
@@ -491,16 +542,25 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
-                                    const SizedBox(height: 4),
-                                    Text("Bal. ₹ ${currentRowBal.toStringAsFixed(0)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
-                                    const SizedBox(height: 4),
-                                    Text(item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details, style: TextStyle(fontSize: 14, color: subTextColor)),
-                                  ],
+                                // --- FIX: EXPANDED TO PREVENT OVERFLOW ---
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
+                                      const SizedBox(height: 4),
+                                      Text("Bal. ₹ ${displayRowBal.toStringAsFixed(0)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                          item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details,
+                                          style: TextStyle(fontSize: 14, color: subTextColor),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                   decoration: BoxDecoration(
@@ -518,43 +578,43 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       ],
                     );
                   },
-                );
-              },
-            ),
-          ),
+                ),
+              ),
 
-          // --- BOTTOM BUTTONS ---
-          Container(
-            padding: const EdgeInsets.all(12),
-            color: cardColor,
-            child: Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFD32F2F),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-                    onPressed: () => _showAddEntryDialog(context, dbService, false),
-                    child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                  ),
+              // --- BOTTOM BUTTONS ---
+              Container(
+                padding: const EdgeInsets.all(12),
+                color: cardColor,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFD32F2F),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                        onPressed: () => _showAddEntryDialog(context, dbService, false),
+                        child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF388E3C),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                        onPressed: () => _showAddEntryDialog(context, dbService, true),
+                        child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF388E3C),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-                    onPressed: () => _showAddEntryDialog(context, dbService, true),
-                    child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                  ),
-                ),
-              ],
-            ),
-          )
-        ],
-      ),
+              )
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:intl/intl.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 // --- PDF IMPORTS ---
 import 'package:pdf/pdf.dart';
@@ -412,7 +413,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.facebook, size: 14, color: primaryColor),
+                                          FaIcon(FontAwesomeIcons.whatsapp, size: 14, color: primaryColor),
                                           const SizedBox(width: 4),
                                           Text("REMIND >", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: primaryColor)),
                                         ],

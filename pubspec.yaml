@@ -52,6 +52,7 @@ dependencies:
   syncfusion_flutter_pdf: ^24.1.41
   pdf: ^3.10.4
   printing: ^5.11.1
+  font_awesome_flutter: ^10.6.0
 
 dev_dependencies:
   flutter_test:

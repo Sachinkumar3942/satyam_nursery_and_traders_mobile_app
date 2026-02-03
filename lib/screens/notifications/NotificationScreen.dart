@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart'; // Ensure this is in pubspec
+import 'package:url_launcher/url_launcher.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:intl/intl.dart';
@@ -10,10 +10,9 @@ class NotificationScreen extends StatelessWidget {
   const NotificationScreen({super.key});
 
   void _sendAutoMessage(BuildContext context, NotificationModel notif) async {
-    // 1. Mark as Read
-    Provider.of<DatabaseService>(context, listen: false).markNotificationRead(notif.id);
+    final db = Provider.of<DatabaseService>(context, listen: false);
 
-    // 2. Prepare WhatsApp Message
+    // 1. Prepare WhatsApp Message
     String phone = notif.retailerPhone;
     String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     if (!cleanPhone.startsWith('91')) cleanPhone = '91$cleanPhone';
@@ -32,10 +31,27 @@ class NotificationScreen extends StatelessWidget {
       url = Uri.parse("https://wa.me/$cleanPhone?text=${Uri.encodeComponent(message)}");
     }
 
-    if (await canLaunchUrl(url)) {
-      await launchUrl(url);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Could not launch WhatsApp")));
+    // 2. Launch & Remove
+    try {
+      if (await canLaunchUrl(url)) {
+        await launchUrl(url);
+
+        // 3. Auto-remove from list after sending
+        // Note: Make sure deleteNotification exists in your DatabaseService
+        db.deleteNotification(notif.id);
+
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Message Sent & Notification Removed")));
+        }
+      } else {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Could not launch WhatsApp")));
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
+      }
     }
   }
 
@@ -68,28 +84,54 @@ class NotificationScreen extends StatelessWidget {
             itemCount: snapshot.data!.length,
             itemBuilder: (context, index) {
               final notif = snapshot.data![index];
-              return Card(
-                color: notif.isRead ? Colors.white : Colors.blue[50], // Highlight unread
-                margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: Colors.red[100],
-                    child: const Icon(Icons.warning, color: Colors.red),
+
+              // --- SWIPE TO DISMISS WIDGET ---
+              return Dismissible(
+                key: Key(notif.id), // Unique key for deletion
+                direction: DismissDirection.horizontal, // Swipe Left or Right
+                onDismissed: (direction) {
+                  // Remove from DB when swiped
+                  db.deleteNotification(notif.id);
+
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Notification removed"), duration: Duration(seconds: 1)),
+                  );
+                },
+                background: Container(
+                  color: Colors.red,
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.only(left: 20),
+                  child: const Icon(Icons.delete, color: Colors.white),
+                ),
+                secondaryBackground: Container(
+                  color: Colors.red,
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 20),
+                  child: const Icon(Icons.delete, color: Colors.white),
+                ),
+                child: Card(
+                  color: notif.isRead ? Colors.white : Colors.blue[50],
+                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: Colors.red[100],
+                      child: const Icon(Icons.warning, color: Colors.red),
+                    ),
+                    title: Text(notif.title, style: TextStyle(fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold)),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(notif.body),
+                        const SizedBox(height: 4),
+                        Text(DateFormat('dd MMM • hh:mm a').format(notif.date), style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                      ],
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.send, color: Colors.green),
+                      onPressed: () => _sendAutoMessage(context, notif),
+                    ),
+                    onTap: () => _sendAutoMessage(context, notif),
                   ),
-                  title: Text(notif.title, style: TextStyle(fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold)),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(notif.body),
-                      const SizedBox(height: 4),
-                      Text(DateFormat('dd MMM • hh:mm a').format(notif.date), style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                    ],
-                  ),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.green),
-                    onPressed: () => _sendAutoMessage(context, notif),
-                  ),
-                  onTap: () => _sendAutoMessage(context, notif), // Clicking tile also triggers action
                 ),
               );
             },

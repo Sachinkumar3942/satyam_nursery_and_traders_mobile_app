@@ -8,7 +8,7 @@ import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 class DatabaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
 
-  // --- UPDATED: Dynamic Shop ID (Passed from Main.dart) ---
+  // --- Dynamic Shop ID (Passed from Main.dart) ---
   final String shopId;
 
   // Constructor now requires the ID
@@ -38,7 +38,7 @@ class DatabaseService {
       'gstin': '',
       'imagePath': '',
       'balance': 0.0,
-      'lastTransactionDate': FieldValue.serverTimestamp(), // Track activity
+      'lastTransactionDate': FieldValue.serverTimestamp(),
       'createdAt': FieldValue.serverTimestamp(),
     });
   }
@@ -50,6 +50,47 @@ class DatabaseService {
         .collection('retailers')
         .doc(id)
         .update(data);
+  }
+
+  // --- RECALCULATE BALANCE (THE MISSING FUNCTION) ---
+  Future<void> recalculateBalance(String retailerId) async {
+    try {
+      // 1. Get all transactions for this retailer
+      QuerySnapshot snapshot = await _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: retailerId)
+          .get();
+
+      double trueBalance = 0;
+
+      // 2. Sum them up manually
+      for (var doc in snapshot.docs) {
+        final data = doc.data() as Map<String, dynamic>;
+        double amount = (data['amount'] ?? 0).toDouble();
+        bool isCredit = data['isCredit'] ?? false;
+
+        // Logic: Credit (Payment) reduces balance, Debit (Sale) increases it
+        if (isCredit) {
+          trueBalance -= amount;
+        } else {
+          trueBalance += amount;
+        }
+      }
+
+      // 3. Force update the retailer's balance field
+      await _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('retailers')
+          .doc(retailerId)
+          .update({'balance': trueBalance});
+
+      print("Balance fixed for $retailerId: $trueBalance");
+    } catch (e) {
+      print("Error recalculating balance: $e");
+    }
   }
 
   // ==============================================================================
@@ -81,7 +122,6 @@ class DatabaseService {
         .toList());
   }
 
-  // --- ADD TRANSACTION (Updates Balance & Last Active Date) ---
   Future<void> addTransaction({
     required String retailerId,
     required String retailerName,
@@ -91,11 +131,10 @@ class DatabaseService {
     required String billNumber,
     DateTime? customDate,
     String? providerName,
-    String? imagePath, // Optional Base64 Image string
+    String? imagePath,
   }) async {
     WriteBatch batch = _db.batch();
 
-    // 1. Create Transaction Ref
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
 
     batch.set(transRef, {
@@ -104,28 +143,24 @@ class DatabaseService {
       'providerName': providerName ?? 'Satyam',
       'amount': amount,
       'isCredit': isCredit,
-      'isCertified': false, // Default unverified
+      'isCertified': false,
       'details': details,
       'billNumber': billNumber,
       'date': customDate ?? FieldValue.serverTimestamp(),
       'imagePath': imagePath ?? '',
     });
 
-    // 2. Update Retailer Balance & Activity
     DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection('retailers').doc(retailerId);
-
-    // Logic: Credit (Payment) reduces balance (-), Debit (Sale) increases balance (+)
     double impact = isCredit ? -amount : amount;
 
     batch.update(retailerRef, {
       'balance': FieldValue.increment(impact),
-      'lastTransactionDate': FieldValue.serverTimestamp(), // Mark as active today
+      'lastTransactionDate': FieldValue.serverTimestamp(),
     });
 
     await batch.commit();
   }
 
-  // --- UPDATE TRANSACTION (Edits Entry & Fixes Balance) ---
   Future<void> updateTransaction({
     required String transactionId,
     required String retailerId,
@@ -139,7 +174,6 @@ class DatabaseService {
   }) async {
     WriteBatch batch = _db.batch();
 
-    // 1. Update Transaction Doc
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
 
     Map<String, dynamic> updateData = {
@@ -152,12 +186,8 @@ class DatabaseService {
 
     batch.update(transRef, updateData);
 
-    // 2. Fix Retailer Balance
-    // Step A: Reverse old impact
     double reverseOld = oldIsCredit ? oldAmount : -oldAmount;
-    // Step B: Apply new impact
     double applyNew = oldIsCredit ? -newAmount : newAmount;
-
     double netChange = reverseOld + applyNew;
 
     if (netChange != 0) {
@@ -170,16 +200,13 @@ class DatabaseService {
     await batch.commit();
   }
 
-  // --- DELETE TRANSACTION (Reverts Balance) ---
   Future<void> deleteTransaction(
       String transactionId, String retailerId, double amount, bool isCredit, bool isCertified) async {
     WriteBatch batch = _db.batch();
 
-    // 1. Delete Doc
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
     batch.delete(transRef);
 
-    // 2. Revert Balance
     double revertAmount = 0;
     if (!isCredit) {
       revertAmount = -amount;
@@ -195,7 +222,6 @@ class DatabaseService {
     await batch.commit();
   }
 
-  // --- MARK AS CERTIFIED (Just updates flag) ---
   Future<void> markAsCertified(String transactionId) async {
     await _db
         .collection('shops')
@@ -206,13 +232,13 @@ class DatabaseService {
   }
 
   // ==============================================================================
-  // 3. IMAGE UPLOAD (BASE64 - FREE)
+  // 3. IMAGE UPLOAD
   // ==============================================================================
 
   Future<String> uploadImage(File imageFile) async {
     try {
       final bytes = await imageFile.readAsBytes();
-      return base64Encode(bytes); // Returns long text string
+      return base64Encode(bytes);
     } catch (e) {
       print("Error converting image: $e");
       return "";
@@ -220,14 +246,13 @@ class DatabaseService {
   }
 
   // ==============================================================================
-  // 4. NOTIFICATION SYSTEM (5-DAY INACTIVITY CHECK)
+  // 4. NOTIFICATION SYSTEM
   // ==============================================================================
 
   Future<void> checkInactiveRetailers() async {
     final now = DateTime.now();
     final fiveDaysAgo = now.subtract(const Duration(days: 5));
 
-    // Get all retailers
     QuerySnapshot snapshot = await _db.collection('shops').doc(shopId).collection('retailers').get();
 
     WriteBatch batch = _db.batch();
@@ -236,7 +261,6 @@ class DatabaseService {
     for (var doc in snapshot.docs) {
       final data = doc.data() as Map<String, dynamic>;
 
-      // Skip if missing data
       if (!data.containsKey('lastTransactionDate')) continue;
       Timestamp? lastTs = data['lastTransactionDate'];
       if (lastTs == null) continue;
@@ -244,10 +268,7 @@ class DatabaseService {
       DateTime lastDate = lastTs.toDate();
       double balance = (data['balance'] ?? 0).toDouble();
 
-      // RULE: Inactive for 5+ days AND Balance > 0 (They owe money)
       if (lastDate.isBefore(fiveDaysAgo) && balance > 0) {
-
-        // Use a unique ID based on date to prevent duplicate alerts per day
         String notifId = "${doc.id}_${now.year}_${now.month}_${now.day}";
         DocumentReference notifRef = _db.collection('shops').doc(shopId).collection('notifications').doc(notifId);
 
@@ -269,19 +290,26 @@ class DatabaseService {
     }
   }
 
-  // 1. Get Profile Data
   Stream<DocumentSnapshot> getShopProfile() {
     return _db.collection('shops').doc(shopId).snapshots();
   }
 
-  // 2. Update Profile Data
   Future<void> updateShopProfile({required String name, required String phone, required String address}) async {
     await _db.collection('shops').doc(shopId).set({
       'ownerName': name,
       'shopPhone': phone,
       'shopAddress': address,
       'lastUpdated': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true)); // Merge ensures we don't wipe other data
+    }, SetOptions(merge: true));
+  }
+
+  // --- DELETE NOTIFICATION (Updated with shopId) ---
+  Future<void> deleteNotification(String id) async {
+    try {
+      await _db.collection('shops').doc(shopId).collection('notifications').doc(id).delete();
+    } catch (e) {
+      print("Error deleting notification: $e");
+    }
   }
 
   Stream<List<NotificationModel>> getNotifications() {
