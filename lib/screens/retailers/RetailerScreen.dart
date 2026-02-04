@@ -74,7 +74,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
       if (r.balance < 0) totalYouGive += r.balance.abs();
     }
 
-    // Sort Alphabetically for the report
+    // Sort Alphabetically for the report (easier to find names in PDF)
     List<RetailerModel> sortedList = List.from(retailers);
     sortedList.sort((a, b) => a.name.compareTo(b.name));
 
@@ -97,7 +97,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
                       crossAxisAlignment: pw.CrossAxisAlignment.start,
                       children: [
                         pw.Text("You'll Get", style: const pw.TextStyle(color: PdfColors.grey700)),
-                        pw.Text("₹ ${NumberFormat('#,##,###').format(totalYouGet)}", style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: PdfColors.green)), // In PDF "You'll Get" is usually Green/Positive context, or Red depending on app. Sticking to App Logic: Get = Red, Give = Green.
+                        pw.Text("₹ ${NumberFormat('#,##,###').format(totalYouGet)}", style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
                       ]
                   ),
                   pw.Column(
@@ -199,6 +199,23 @@ class _RetailerScreenState extends State<RetailerScreen> {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
 
           final allRetailers = snapshot.data!;
+
+          // =========================================================
+          // SORTING LOGIC: Newest Transaction First (Descending)
+          // =========================================================
+          allRetailers.sort((a, b) {
+            final dateA = a.lastTransactionDate;
+            final dateB = b.lastTransactionDate;
+
+            // Handle nulls (No transaction yet) -> Move to bottom
+            if (dateA == null && dateB == null) return 0;
+            if (dateA == null) return 1;
+            if (dateB == null) return -1;
+
+            // Compare dates (B compares to A for descending)
+            return dateB.compareTo(dateA);
+          });
+          // =========================================================
 
           // 1. CALCULATE TOTALS
           double totalYouGive = 0; // Green (Negative Balance)

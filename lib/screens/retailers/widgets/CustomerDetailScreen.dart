@@ -30,6 +30,8 @@ class CustomerDetailScreen extends StatefulWidget {
 
 class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   final Telephony telephony = Telephony.instance;
+  // Define the Indian Currency Formatter
+  final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   // 1. DIRECT CALL
   void _makePhoneCall(String phoneNumber) async {
@@ -44,7 +46,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     }
     String phone = widget.retailer.phone.replaceAll(RegExp(r'\D'), '');
     if (!phone.startsWith('91')) phone = '91$phone';
-    String message = "Hello ${widget.retailer.name}, Your pending balance is ₹ ${currentBalance.toStringAsFixed(0)}. Please pay soon.";
+    String message = "Hello ${widget.retailer.name}, Your pending balance is ₹ ${_currencyFormat.format(currentBalance)}. Please pay soon.";
 
     Uri url = Platform.isAndroid
         ? Uri.parse("whatsapp://send?phone=$phone&text=${Uri.encodeComponent(message)}")
@@ -59,10 +61,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     bool? perm = await telephony.requestPhoneAndSmsPermissions;
     if (perm != true) return;
     try {
-      await telephony.sendSms(to: widget.retailer.phone, message: "Hello ${widget.retailer.name}, Pending Balance: ₹ $currentBalance", isMultipart: true);
+      await telephony.sendSms(to: widget.retailer.phone, message: "Hello ${widget.retailer.name}, Pending Balance: ₹ ${_currencyFormat.format(currentBalance)}", isMultipart: true);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("SMS Sent!"), backgroundColor: Colors.green));
     } catch (e) {
-      final Uri smsUri = Uri(scheme: 'sms', path: widget.retailer.phone, queryParameters: {'body': "Pending Balance: ₹ $currentBalance"});
+      final Uri smsUri = Uri(scheme: 'sms', path: widget.retailer.phone, queryParameters: {'body': "Pending Balance: ₹ ${_currencyFormat.format(currentBalance)}"});
       if (await canLaunchUrl(smsUri)) await launchUrl(smsUri);
     }
   }
@@ -143,15 +145,15 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
                       pw.Row(children: [
                         pw.Text("Total Debit: ", style: const pw.TextStyle(fontSize: 10)),
-                        pw.Text("₹ ${grandTotalDebit.toStringAsFixed(0)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
+                        pw.Text("₹ ${_currencyFormat.format(grandTotalDebit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
                       ]),
                       pw.Row(children: [
                         pw.Text("Total Credit: ", style: const pw.TextStyle(fontSize: 10)),
-                        pw.Text("₹ ${grandTotalCredit.toStringAsFixed(0)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
+                        pw.Text("₹ ${_currencyFormat.format(grandTotalCredit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
                       ]),
                       pw.SizedBox(height: 4),
                       pw.Text(
-                          "Net Due: ₹ ${grandNetBalance.abs().toStringAsFixed(0)} ${grandNetBalance >= 0 ? 'Dr' : 'Cr'}",
+                          "Net Due: ₹ ${_currencyFormat.format(grandNetBalance.abs())} ${grandNetBalance >= 0 ? 'Dr' : 'Cr'}",
                           style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: grandNetBalance >= 0 ? PdfColors.red900 : PdfColors.green900)
                       ),
                     ]),
@@ -225,9 +227,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       children: [
                         _buildPdfCell(DateFormat('dd-MMM').format(t.date)),
                         pw.Padding(padding: const pw.EdgeInsets.all(5), child: detailsWidget),
-                        _buildPdfCell(t.isCredit ? "" : "${t.amount.toStringAsFixed(0)}", alignRight: true),
-                        _buildPdfCell(t.isCredit ? "${t.amount.toStringAsFixed(0)}" : "", alignRight: true),
-                        _buildPdfCell("${bal.abs().toStringAsFixed(0)} ${bal >= 0 ? 'Dr':'Cr'}", alignRight: true),
+                        _buildPdfCell(t.isCredit ? "" : _currencyFormat.format(t.amount), alignRight: true),
+                        _buildPdfCell(t.isCredit ? _currencyFormat.format(t.amount) : "", alignRight: true),
+                        _buildPdfCell("${_currencyFormat.format(bal.abs())} ${bal >= 0 ? 'Dr':'Cr'}", alignRight: true),
                       ]
                   )
               );
@@ -258,9 +260,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     mainAxisAlignment: pw.MainAxisAlignment.end,
                     children: [
                       pw.Text("Month Total:  ", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
-                      pw.Text("Debit: ${mDebit.toStringAsFixed(0)}   ", style: pw.TextStyle(color: PdfColors.red, fontSize: 10)),
-                      pw.Text("Credit: ${mCredit.toStringAsFixed(0)}   ", style: pw.TextStyle(color: PdfColors.green, fontSize: 10)),
-                      pw.Text("Net: ${mNet.abs().toStringAsFixed(0)} ${mNet>=0?'Dr':'Cr'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      pw.Text("Debit: ${_currencyFormat.format(mDebit)}   ", style: pw.TextStyle(color: PdfColors.red, fontSize: 10)),
+                      pw.Text("Credit: ${_currencyFormat.format(mCredit)}   ", style: pw.TextStyle(color: PdfColors.green, fontSize: 10)),
+                      pw.Text("Net: ${_currencyFormat.format(mNet.abs())} ${mNet>=0?'Dr':'Cr'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
                     ]
                 )
             ));
@@ -446,7 +448,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                "₹ ${liveBalance.abs().toStringAsFixed(0)}",
+                                // --- FORMATTED LIVE BALANCE ---
+                                "₹ ${_currencyFormat.format(liveBalance.abs())}",
                                 style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.bold,
@@ -549,7 +552,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                     children: [
                                       Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
                                       const SizedBox(height: 4),
-                                      Text("Bal. ₹ ${displayRowBal.toStringAsFixed(0)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
+                                      // --- FORMATTED ROW BALANCE ---
+                                      Text("Bal. ₹ ${_currencyFormat.format(displayRowBal)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
                                       const SizedBox(height: 4),
                                       Text(
                                           item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details,
@@ -567,7 +571,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                     color: item.isCredit ? greenBg : redBg,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
-                                  child: Text("₹ ${item.amount.toStringAsFixed(0)}",
+                                  // --- FORMATTED AMOUNT BOX ---
+                                  child: Text("₹ ${_currencyFormat.format(item.amount)}",
                                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
                                 ),
                               ],

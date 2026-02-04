@@ -26,6 +26,7 @@ class EntryDetailScreen extends StatefulWidget {
 
 class _EntryDetailScreenState extends State<EntryDetailScreen> {
   late TransactionModel _currentTransaction;
+  final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   @override
   void initState() {
@@ -151,7 +152,8 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                               Icon(typeIcon, color: amountColor, size: 28),
                               const SizedBox(width: 8),
                               Text(
-                                "₹ ${_currentTransaction.amount.toStringAsFixed(0)}",
+                                  "${_currencyFormat.format(_currentTransaction.amount)}"
+                                ,
                                 style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: amountColor),
                               ),
                             ],

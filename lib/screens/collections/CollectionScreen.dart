@@ -17,6 +17,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
   final List<String> _filters = ["Today", "Last Week", "Last Month", "Total"];
   String _selectedFilter = "Total";
   String _searchQuery = "";
+  final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   @override
   Widget build(BuildContext context) {
@@ -106,7 +107,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             children: [
                               Text("Verified Collection", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
-                              Text("₹ ${totalVerified.toStringAsFixed(0)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text("₹ ${_currencyFormat.format(totalVerified)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 24, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -116,7 +117,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             children: [
                               Text("Total Payback", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
-                              Text("₹ ${totalPayback.toStringAsFixed(0)}", style: const TextStyle(color: Colors.redAccent, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text("₹ ${_currencyFormat.format(totalPayback)}", style: const TextStyle(color: Colors.redAccent, fontSize: 24, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -210,7 +211,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                                "₹ ${item.amount.toStringAsFixed(0)}",
+                                "₹ ${_currencyFormat.format(item.amount)}",
                                 style: TextStyle(
                                     color: item.isCredit
                                         ? (isDark ? Colors.greenAccent : Colors.green[800])
