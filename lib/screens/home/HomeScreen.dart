@@ -16,6 +16,7 @@ import 'package:satyam_nursery_and_traders/screens/home/widgets/retailer.dart';
 import 'package:satyam_nursery_and_traders/screens/notifications/NotificationScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/profile/ShopProfileScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/chatbot/ChatbotScreen.dart';
+import 'package:intl/intl.dart'; // Import for NumberFormat
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -27,6 +28,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
   int bannerIndex = 0;
+
+  // --- CURRENCY FORMATTER ---
+  final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   final List<String> banners = [
     'assets/images/acc.png',
@@ -255,7 +259,6 @@ class _HomeScreenState extends State<HomeScreen> {
       body: pages[_selectedIndex],
 
       // --- FLOATING ACTION BUTTON ---
-      // Removed the Chat FAB. Now only shows "Add Customer" on Retailer Tab.
       floatingActionButton: _selectedIndex == 2
           ? FloatingActionButton.extended(
         backgroundColor: Colors.red[800],
@@ -296,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshotTrans.hasData) {
                   final now = DateTime.now();
                   for (var t in snapshotTrans.data!) {
-                    if (t.isCredit && t.isCertified &&
+                    if (t.isCredit &&
                         t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
                       todaysCollection += t.amount;
                     }
@@ -327,7 +330,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             Expanded(
                               child: _buildSummaryCard(
                                   "Today's Collection",
-                                  "₹ ${todaysCollection.toStringAsFixed(0)}",
+                                  "₹ ${_currencyFormat.format(todaysCollection)}",
                                   Icons.check_circle,
                                   Colors.green
                               ),
@@ -336,7 +339,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             Expanded(
                               child: _buildSummaryCard(
                                   "Market Dues",
-                                  "₹ ${totalDues.toStringAsFixed(0)}",
+                                  // --- APPLIED CURRENCY FORMAT HERE ---
+                                  "₹ ${_currencyFormat.format(totalDues)}",
                                   Icons.pending_actions,
                                   Colors.orange
                               ),
@@ -387,7 +391,6 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () => setState(() => _selectedIndex = 2)),
                 _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
-                // UPDATED "HELP" BUTTON INSTEAD OF REPORTS
                 _buildQuickAction(Icons.chat_bubble, "Help", Colors.blueGrey, _openChatbot),
               ],
             ),

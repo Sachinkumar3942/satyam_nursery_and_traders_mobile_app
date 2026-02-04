@@ -107,7 +107,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             children: [
                               Text("Verified Collection", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
-                              Text("₹ ${_currencyFormat.format(totalVerified)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text("₹ ${_currencyFormat.format(totalVerified)}", style: const TextStyle(color: Colors.greenAccent, fontSize: 12, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
@@ -117,7 +117,7 @@ class _CollectionScreenState extends State<CollectionScreen> {
                             children: [
                               Text("Total Payback", style: TextStyle(color: isDark ? Colors.white70 : Colors.white70, fontSize: 12)),
                               const SizedBox(height: 4),
-                              Text("₹ ${_currencyFormat.format(totalPayback)}", style: const TextStyle(color: Colors.redAccent, fontSize: 24, fontWeight: FontWeight.bold)),
+                              Text("₹ ${_currencyFormat.format(totalPayback)}", style: const TextStyle(color: Colors.redAccent, fontSize: 15, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
