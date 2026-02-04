@@ -14,7 +14,10 @@ class CollectionDetailScreen extends StatefulWidget {
 
 class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
   late bool _isCertified;
-  late TransactionModel _currentTransaction; // To track updates locally
+  late TransactionModel _currentTransaction;
+
+  // --- Indian Currency Formatter ---
+  final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   @override
   void initState() {
@@ -27,11 +30,12 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
     if (_isCertified) return;
     setState(() => _isCertified = true);
 
-    // Updated: Just marks as true, no balance change passed
     await Provider.of<DatabaseService>(context, listen: false)
         .markAsCertified(_currentTransaction.id);
 
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Marked as Certified!")));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Marked as Certified!")));
+    }
   }
 
   void _showEditDialog() {
@@ -68,7 +72,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     children: [
                       const Icon(Icons.calendar_today, color: Colors.grey),
                       const SizedBox(width: 8),
-                      Expanded(child: Text(DateFormat('dd MMM yyyy').format(selectedDate)),),
+                      Expanded(child: Text(DateFormat('dd MMM yyyy').format(selectedDate))),
                       const Spacer(),
                       TextButton(
                         onPressed: () async {
@@ -103,28 +107,32 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                       oldAmount: _currentTransaction.amount,
                       oldIsCredit: _currentTransaction.isCredit,
                       newAmount: newAmount,
+                      // PASS EXISTING CREDIT STATUS (Since we aren't toggling type here)
+                      newIsCredit: _currentTransaction.isCredit,
                       newDetails: detailsCtrl.text,
                       newBillNumber: billCtrl.text,
                       newDate: selectedDate,
                     );
 
                     // Update Local State so UI reflects changes immediately
-                    setState(() {
-                      _currentTransaction = TransactionModel(
-                        id: _currentTransaction.id,
-                        retailerId: _currentTransaction.retailerId,
-                        retailerName: _currentTransaction.retailerName,
-                        amount: newAmount,
-                        isCredit: _currentTransaction.isCredit,
-                        isCertified: _currentTransaction.isCertified,
-                        details: detailsCtrl.text,
-                        billNumber: billCtrl.text,
-                        date: selectedDate,
-                      );
-                    });
-
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Entry Updated!")));
+                    if (mounted) {
+                      setState(() {
+                        _currentTransaction = TransactionModel(
+                          id: _currentTransaction.id,
+                          retailerId: _currentTransaction.retailerId,
+                          retailerName: _currentTransaction.retailerName,
+                          amount: newAmount,
+                          isCredit: _currentTransaction.isCredit,
+                          isCertified: _currentTransaction.isCertified,
+                          details: detailsCtrl.text,
+                          billNumber: billCtrl.text,
+                          date: selectedDate,
+                          imagePath: _currentTransaction.imagePath, // Keep existing image
+                        );
+                      });
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Entry Updated!")));
+                    }
                   }
                 },
                 child: const Text("Save"),
@@ -145,10 +153,11 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
       appBar: AppBar(
         title: const Text("Entry Details"),
         backgroundColor: Colors.blue[900],
+        foregroundColor: Colors.white,
         actions: [
           // EDIT BUTTON
           IconButton(
-            icon: const Icon(Icons.edit, color: Colors.white),
+            icon: const Icon(Icons.edit),
             onPressed: _showEditDialog,
           ),
         ],
@@ -156,28 +165,41 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Card(
+          elevation: 4,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                CircleAvatar(radius: 30, child: Text(_currentTransaction.retailerName[0])),
+                CircleAvatar(
+                    radius: 30,
+                    backgroundColor: Colors.blue[50],
+                    child: Text(
+                      _currentTransaction.retailerName.isNotEmpty ? _currentTransaction.retailerName[0] : "C",
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.blue[900]),
+                    )
+                ),
                 const SizedBox(height: 10),
-                Text(_currentTransaction.retailerName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                Text(DateFormat('dd MMM yyyy').format(_currentTransaction.date)),
+                Text(_currentTransaction.retailerName, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                Text(DateFormat('dd MMM yyyy').format(_currentTransaction.date), style: const TextStyle(color: Colors.grey)),
+
                 const Divider(height: 30),
+
+                // --- AMOUNT DISPLAY WITH FORMATTER ---
                 Text(
-                    "₹ ${_currentTransaction.amount.toStringAsFixed(0)}",
+                    "₹ ${_currencyFormat.format(_currentTransaction.amount)}",
                     style: TextStyle(
-                        fontSize: 30,
+                        fontSize: 32,
                         fontWeight: FontWeight.bold,
                         color: _currentTransaction.isCredit ? Colors.green : Colors.red
                     )
                 ),
+
                 if (_currentTransaction.billNumber.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8.0),
-                    child: Text("Bill No: ${_currentTransaction.billNumber}", style: const TextStyle(color: Colors.grey)),
+                    child: Text("Bill No: ${_currentTransaction.billNumber}", style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w500)),
                   ),
                 if (_currentTransaction.details.isNotEmpty)
                   Padding(
@@ -243,19 +265,34 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                     child: Text("Verified Entry", style: TextStyle(fontSize: 12, color: Colors.grey)),
                   ),
 
-                // Delete Button (Always visible now, but warns)
+                // DELETE BUTTON
                 if (!_isCertified) ...[
                   const SizedBox(height: 20),
                   TextButton.icon(
                     onPressed: () async {
-                      await Provider.of<DatabaseService>(context, listen: false).deleteTransaction(
-                          _currentTransaction.id,
-                          _currentTransaction.retailerId,
-                          _currentTransaction.amount,
-                          _currentTransaction.isCredit,
-                          _currentTransaction.isCertified // <--- ADDED THIS 5th ARGUMENT
+                      // Confirmation Dialog
+                      bool? confirm = await showDialog(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                            title: const Text("Delete?"),
+                            content: const Text("This cannot be undone."),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text("Cancel")),
+                              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text("Delete", style: TextStyle(color: Colors.red))),
+                            ],
+                          )
                       );
-                      Navigator.pop(context);
+
+                      if (confirm == true) {
+                        await Provider.of<DatabaseService>(context, listen: false).deleteTransaction(
+                            _currentTransaction.id,
+                            _currentTransaction.retailerId,
+                            _currentTransaction.amount,
+                            _currentTransaction.isCredit,
+                            _currentTransaction.isCertified
+                        );
+                        if (mounted) Navigator.pop(context);
+                      }
                     },
                     icon: const Icon(Icons.delete, color: Colors.red),
                     label: const Text("Delete Entry", style: TextStyle(color: Colors.red)),

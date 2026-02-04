@@ -545,7 +545,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                // --- FIX: EXPANDED TO PREVENT OVERFLOW ---
+                                // --- FIX: EXPANDED TO PREVENT OVERFLOW IN LIST ITEM ---
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -571,9 +571,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                     color: item.isCredit ? greenBg : redBg,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
-                                  // --- FORMATTED AMOUNT BOX ---
-                                  child: Text("₹ ${_currencyFormat.format(item.amount)}",
-                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
+                                  // --- FIX: FITTEDBOX TO PREVENT AMOUNT BOX OVERFLOW ---
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text("₹ ${_currencyFormat.format(item.amount)}",
+                                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
+                                  ),
                                 ),
                               ],
                             ),
@@ -586,34 +589,39 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 ),
               ),
 
-              // --- BOTTOM BUTTONS ---
+              // --- BOTTOM BUTTONS (WRAPPED IN SAFE AREA) ---
               Container(
-                padding: const EdgeInsets.all(12),
-                color: cardColor,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFFD32F2F),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-                        onPressed: () => _showAddEntryDialog(context, dbService, false),
-                        child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                      ),
+                color: cardColor, // Background extends to edge
+                child: SafeArea(
+                  top: false, // Don't pad top
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD32F2F),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                            onPressed: () => _showAddEntryDialog(context, dbService, false),
+                            child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF388E3C),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                            onPressed: () => _showAddEntryDialog(context, dbService, true),
+                            child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF388E3C),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
-                        onPressed: () => _showAddEntryDialog(context, dbService, true),
-                        child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               )
             ],
@@ -636,46 +644,88 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
+  // --- UPDATED DIALOG WITH DATE PICKER ---
   void _showAddEntryDialog(BuildContext context, DatabaseService db, bool isCredit) {
     final amountCtrl = TextEditingController();
     final detailsCtrl = TextEditingController();
     final billCtrl = TextEditingController();
 
+    // 1. Initialize Date
+    DateTime selectedDate = DateTime.now();
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(isCredit ? "You Received Payment" : "You Gave Items"),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: amountCtrl, keyboardType: TextInputType.number, autofocus: true, decoration: const InputDecoration(labelText: "Amount (₹)")),
-              const SizedBox(height: 10),
-              TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: "Details")),
-              const SizedBox(height: 10),
-              TextField(controller: billCtrl, decoration: const InputDecoration(labelText: "Bill No.")),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
-            onPressed: () async {
-              if (amountCtrl.text.isNotEmpty) {
-                await db.addTransaction(
-                    retailerId: widget.retailer.id,
-                    retailerName: widget.retailer.name,
-                    amount: double.parse(amountCtrl.text),
-                    isCredit: isCredit,
-                    details: detailsCtrl.text,
-                    billNumber: billCtrl.text);
-                Navigator.pop(ctx);
-              }
-            },
-            child: const Text("Save", style: TextStyle(color: Colors.white)),
-          )
-        ],
+      builder: (ctx) => StatefulBuilder( // 2. Wrap in StatefulBuilder for dialog state update
+          builder: (context, setStateDialog) {
+            return AlertDialog(
+              title: Text(isCredit ? "You Received Payment" : "You Gave Items"),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(controller: amountCtrl, keyboardType: TextInputType.number, autofocus: true, decoration: const InputDecoration(labelText: "Amount (₹)")),
+                    const SizedBox(height: 10),
+                    TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: "Details")),
+                    const SizedBox(height: 10),
+                    TextField(controller: billCtrl, decoration: const InputDecoration(labelText: "Bill No.")),
+
+                    const SizedBox(height: 20),
+
+                    // 3. Date Picker UI (FIXED OVERFLOW)
+                    Row(
+                      children: [
+                        const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
+                        const SizedBox(width: 10),
+                        // --- FIX: EXPANDED TO PREVENT OVERFLOW IN DIALOG ---
+                        Expanded(
+                          child: Text(
+                              "Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}",
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            DateTime? picked = await showDatePicker(
+                              context: context,
+                              initialDate: selectedDate,
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime(2100),
+                            );
+                            if (picked != null) {
+                              setStateDialog(() => selectedDate = picked); // Update dialog state
+                            }
+                          },
+                          child: const Text("CHANGE"),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
+                  onPressed: () async {
+                    if (amountCtrl.text.isNotEmpty) {
+                      await db.addTransaction(
+                        retailerId: widget.retailer.id,
+                        retailerName: widget.retailer.name,
+                        amount: double.parse(amountCtrl.text),
+                        isCredit: isCredit,
+                        details: detailsCtrl.text,
+                        billNumber: billCtrl.text,
+                        customDate: selectedDate, // 4. Pass selected date
+                      );
+                      Navigator.pop(ctx);
+                    }
+                  },
+                  child: const Text("Save", style: TextStyle(color: Colors.white)),
+                )
+              ],
+            );
+          }
       ),
     );
   }

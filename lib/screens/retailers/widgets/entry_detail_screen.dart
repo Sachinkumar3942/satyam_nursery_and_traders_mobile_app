@@ -42,7 +42,6 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
       ),
     );
 
-    // If changes were saved, update the UI immediately
     if (updatedTransaction != null && mounted) {
       setState(() {
         _currentTransaction = updatedTransaction;
@@ -51,40 +50,22 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
     }
   }
 
-  // Helper to handle displaying either Network URL or Base64 String
   Widget _buildImageWidget(String imagePath) {
     if (imagePath.startsWith('http')) {
-      // Old way (Firebase Storage Links)
       return Image.network(
         imagePath,
-        height: 200,
-        width: double.infinity,
-        fit: BoxFit.cover,
-        loadingBuilder: (ctx, child, progress) {
-          if (progress == null) return child;
-          return Container(
-              height: 200,
-              color: Colors.grey[200],
-              child: const Center(child: CircularProgressIndicator())
-          );
-        },
+        height: 200, width: double.infinity, fit: BoxFit.cover,
         errorBuilder: (ctx, error, stack) => const Center(child: Icon(Icons.broken_image, color: Colors.grey)),
       );
     } else {
-      // New way (Base64 Text String)
       try {
         return Image.memory(
           base64Decode(imagePath),
-          height: 200,
-          width: double.infinity,
-          fit: BoxFit.cover,
+          height: 200, width: double.infinity, fit: BoxFit.cover,
           errorBuilder: (ctx, error, stack) => const Center(child: Icon(Icons.broken_image, color: Colors.grey)),
         );
       } catch (e) {
-        return const SizedBox(
-            height: 200,
-            child: Center(child: Text("Error loading image"))
-        );
+        return const SizedBox(height: 200, child: Center(child: Text("Error loading image")));
       }
     }
   }
@@ -97,10 +78,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _buildImageWidget(imagePath),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text("Close")
-            )
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Close"))
           ],
         ),
       ),
@@ -112,7 +90,6 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
     final dbService = Provider.of<DatabaseService>(context, listen: false);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    // Dynamic Colors based on Transaction Type
     Color amountColor = _currentTransaction.isCredit ? Colors.green : Colors.red;
     String typeLabel = _currentTransaction.isCredit ? "You Received" : "You Gave";
     IconData typeIcon = _currentTransaction.isCredit ? Icons.arrow_downward : Icons.arrow_upward;
@@ -131,7 +108,6 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
               padding: const EdgeInsets.all(16.0),
               child: Column(
                 children: [
-                  // --- MAIN CARD ---
                   Card(
                     elevation: 4,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -139,30 +115,22 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                       padding: const EdgeInsets.all(24.0),
                       child: Column(
                         children: [
-                          // 1. Customer Name
                           Text(widget.customerName,
                               style: const TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.w500)
                           ),
                           const SizedBox(height: 16),
-
-                          // 2. Amount Big Display
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(typeIcon, color: amountColor, size: 28),
                               const SizedBox(width: 8),
-                              Text(
-                                  "${_currencyFormat.format(_currentTransaction.amount)}"
-                                ,
+                              Text("₹ ${_currencyFormat.format(_currentTransaction.amount)}",
                                 style: TextStyle(fontSize: 36, fontWeight: FontWeight.bold, color: amountColor),
                               ),
                             ],
                           ),
                           Text(typeLabel, style: TextStyle(color: amountColor, fontWeight: FontWeight.bold)),
-
                           const Divider(height: 40, thickness: 1),
-
-                          // 3. Details Grid
                           _buildDetailRow(Icons.calendar_today, "Date", DateFormat('dd MMM yyyy, hh:mm a').format(_currentTransaction.date)),
                           const SizedBox(height: 16),
                           _buildDetailRow(Icons.receipt, "Bill No", _currentTransaction.billNumber.isEmpty ? "-" : _currentTransaction.billNumber),
@@ -172,10 +140,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                       ),
                     ),
                   ),
-
                   const SizedBox(height: 20),
-
-                  // --- ATTACHMENT SECTION ---
                   if (_currentTransaction.imagePath.isNotEmpty) ...[
                     const Align(
                       alignment: Alignment.centerLeft,
@@ -189,10 +154,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.grey.shade300),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                          decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(12)),
                           child: _buildImageWidget(_currentTransaction.imagePath),
                         ),
                       ),
@@ -203,72 +165,59 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
             ),
           ),
 
-          // --- BOTTOM ACTION BUTTONS ---
+          // --- BOTTOM ACTION BUTTONS (SAFE AREA FIXED) ---
           Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: const Offset(0, -5))],
-            ),
-            child: Row(
-              children: [
-                // DELETE BUTTON
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.red),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    icon: const Icon(Icons.delete, color: Colors.red),
-                    label: const Text("DELETE", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                    onPressed: () async {
-                      bool? confirm = await showDialog(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text("Delete Entry?"),
-                          content: const Text("This action cannot be undone. The balance will be reverted."),
-                          actions: [
-                            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")),
-                            ElevatedButton(
-                                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text("Delete", style: TextStyle(color: Colors.white))
-                            ),
-                          ],
+            color: Theme.of(context).cardColor, // Extends background color to bottom edge
+            child: SafeArea( // Ensures buttons are above the gesture bar
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor,
+                  boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: const Offset(0, -5))],
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Colors.red),
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
-                      );
-
-                      if (confirm == true) {
-                        await dbService.deleteTransaction(
-                            _currentTransaction.id,
-                            _currentTransaction.retailerId,
-                            _currentTransaction.amount,
-                            _currentTransaction.isCredit,
-                            _currentTransaction.isCertified
-                        );
-                        if (context.mounted) Navigator.pop(context);
-                      }
-                    },
-                  ),
-                ),
-
-                const SizedBox(width: 16),
-
-                // EDIT BUTTON
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blue[900],
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        icon: const Icon(Icons.delete, color: Colors.red),
+                        label: const Text("DELETE", style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                        onPressed: () async {
+                          bool? confirm = await showDialog(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text("Delete Entry?"),
+                              content: const Text("This action cannot be undone. The balance will be reverted."),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text("Cancel")),
+                                ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red), onPressed: () => Navigator.pop(ctx, true), child: const Text("Delete", style: TextStyle(color: Colors.white))),
+                              ],
+                            ),
+                          );
+                          if (confirm == true) {
+                            await dbService.deleteTransaction(_currentTransaction.id, _currentTransaction.retailerId, _currentTransaction.amount, _currentTransaction.isCredit, _currentTransaction.isCertified);
+                            if (context.mounted) Navigator.pop(context);
+                          }
+                        },
+                      ),
                     ),
-                    icon: const Icon(Icons.edit, color: Colors.white),
-                    label: const Text("EDIT ENTRY", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    onPressed: _navigateToEditPage,
-                  ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900], padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                        icon: const Icon(Icons.edit, color: Colors.white),
+                        label: const Text("EDIT ENTRY", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                        onPressed: _navigateToEditPage,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ],
@@ -282,24 +231,18 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
       children: [
         Icon(icon, size: 20, color: Colors.grey),
         const SizedBox(width: 12),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-            const SizedBox(height: 2),
-            SizedBox(
-                width: 200,
-                child: Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500))
-            ),
-          ],
-        )
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+          const SizedBox(height: 2),
+          SizedBox(width: 200, child: Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500))),
+        ])
       ],
     );
   }
 }
 
 // ----------------------------------------
-// 2. EDIT ENTRY SCREEN (Unchanged Logic, just re-included)
+// 2. EDIT ENTRY SCREEN
 // ----------------------------------------
 class EditEntryScreen extends StatefulWidget {
   final TransactionModel transaction;
@@ -314,6 +257,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
   late TextEditingController detailsCtrl;
   late TextEditingController billCtrl;
   late DateTime selectedDate;
+  late bool _isCredit;
 
   File? _newImageFile;
   bool _isUploading = false;
@@ -325,6 +269,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
     detailsCtrl = TextEditingController(text: widget.transaction.details);
     billCtrl = TextEditingController(text: widget.transaction.billNumber);
     selectedDate = widget.transaction.date;
+    _isCredit = widget.transaction.isCredit;
   }
 
   Future<void> _pickImage() async {
@@ -361,87 +306,154 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text("Edit Entry"), backgroundColor: Colors.blue[900]),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            TextField(
-              controller: amountCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: "Amount", border: OutlineInputBorder(), prefixIcon: Icon(Icons.currency_rupee)),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: detailsCtrl,
-              decoration: const InputDecoration(labelText: "Description", border: OutlineInputBorder(), prefixIcon: Icon(Icons.description)),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: billCtrl,
-              decoration: const InputDecoration(labelText: "Bill Number", border: OutlineInputBorder(), prefixIcon: Icon(Icons.receipt)),
-            ),
-            const SizedBox(height: 16),
-            Card(
-              elevation: 0, color: Colors.grey[100],
-              shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(4)),
-              child: ListTile(
-                leading: const Icon(Icons.calendar_today, color: Colors.blue),
-                title: Text("Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}"),
-                trailing: const Text("CHANGE", style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold)),
-                onTap: () async {
-                  DateTime? picked = await showDatePicker(context: context, initialDate: selectedDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
-                  if (picked != null) setState(() => selectedDate = picked);
-                },
+      body: Column( // Use Column to push button to bottom
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _isCredit = false),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            decoration: BoxDecoration(
+                              color: !_isCredit ? Colors.red : Colors.grey[200],
+                              borderRadius: BorderRadius.circular(8),
+                              border: !_isCredit ? Border.all(color: Colors.red, width: 2) : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                "YOU GAVE",
+                                style: TextStyle(color: !_isCredit ? Colors.white : Colors.black54, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setState(() => _isCredit = true),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            decoration: BoxDecoration(
+                              color: _isCredit ? Colors.green : Colors.grey[200],
+                              borderRadius: BorderRadius.circular(8),
+                              border: _isCredit ? Border.all(color: Colors.green, width: 2) : null,
+                            ),
+                            child: Center(
+                              child: Text(
+                                "YOU RECEIVED",
+                                style: TextStyle(color: _isCredit ? Colors.white : Colors.black54, fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: "Amount",
+                      border: const OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.currency_rupee, color: _isCredit ? Colors.green : Colors.red),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: detailsCtrl,
+                    decoration: const InputDecoration(labelText: "Description", border: OutlineInputBorder(), prefixIcon: Icon(Icons.description)),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: billCtrl,
+                    decoration: const InputDecoration(labelText: "Bill Number", border: OutlineInputBorder(), prefixIcon: Icon(Icons.receipt)),
+                  ),
+                  const SizedBox(height: 16),
+                  Card(
+                    elevation: 0, color: Colors.grey[100],
+                    shape: RoundedRectangleBorder(side: BorderSide(color: Colors.grey.shade300), borderRadius: BorderRadius.circular(4)),
+                    child: ListTile(
+                      leading: const Icon(Icons.calendar_today, color: Colors.blue),
+                      title: Text("Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}"),
+                      trailing: const Text("CHANGE", style: TextStyle(color: Colors.blue, fontWeight: FontWeight.bold)),
+                      onTap: () async {
+                        DateTime? picked = await showDatePicker(context: context, initialDate: selectedDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                        if (picked != null) setState(() => selectedDate = picked);
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  InkWell(
+                    onTap: _pickImage,
+                    child: Container(
+                      height: 150, width: double.infinity,
+                      decoration: BoxDecoration(color: Colors.grey[200], border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8)),
+                      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: _buildPreviewImage()),
+                    ),
+                  ),
+                  const SizedBox(height: 20), // Extra space
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-            InkWell(
-              onTap: _pickImage,
-              child: Container(
-                height: 150, width: double.infinity,
-                decoration: BoxDecoration(color: Colors.grey[200], border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8)),
-                child: ClipRRect(borderRadius: BorderRadius.circular(8), child: _buildPreviewImage()),
-              ),
+          ),
+
+          // --- SAFE AREA FOR SAVE BUTTON ---
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5, offset: const Offset(0, -2))],
             ),
-            const SizedBox(height: 40),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900], padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
-                onPressed: _isUploading ? null : () async {
-                  if (amountCtrl.text.isEmpty) return;
-                  setState(() => _isUploading = true);
-                  try {
-                    double newAmount = double.parse(amountCtrl.text);
-                    String? uploadedImageString;
-                    if (_newImageFile != null) {
-                      uploadedImageString = await Provider.of<DatabaseService>(context, listen: false).uploadImage(_newImageFile!);
+            child: SafeArea(
+              top: false,
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900], padding: const EdgeInsets.symmetric(vertical: 16), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                  onPressed: _isUploading ? null : () async {
+                    if (amountCtrl.text.isEmpty) return;
+                    setState(() => _isUploading = true);
+                    try {
+                      double newAmount = double.parse(amountCtrl.text);
+                      String? uploadedImageString;
+                      if (_newImageFile != null) {
+                        uploadedImageString = await Provider.of<DatabaseService>(context, listen: false).uploadImage(_newImageFile!);
+                      }
+                      if (context.mounted) {
+                        await Provider.of<DatabaseService>(context, listen: false).updateTransaction(
+                          transactionId: widget.transaction.id, retailerId: widget.transaction.retailerId,
+                          oldAmount: widget.transaction.amount, oldIsCredit: widget.transaction.isCredit,
+                          newAmount: newAmount, newIsCredit: _isCredit,
+                          newDetails: detailsCtrl.text, newBillNumber: billCtrl.text, newDate: selectedDate,
+                          newImagePath: uploadedImageString,
+                        );
+                        TransactionModel updatedTransaction = TransactionModel(
+                          id: widget.transaction.id, retailerId: widget.transaction.retailerId, retailerName: widget.transaction.retailerName,
+                          amount: newAmount, isCredit: _isCredit, isCertified: widget.transaction.isCertified,
+                          details: detailsCtrl.text, billNumber: billCtrl.text, date: selectedDate,
+                          imagePath: uploadedImageString ?? widget.transaction.imagePath,
+                        );
+                        Navigator.pop(context, updatedTransaction);
+                      }
+                    } catch (e) {
+                      setState(() => _isUploading = false);
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
                     }
-                    if (context.mounted) {
-                      await Provider.of<DatabaseService>(context, listen: false).updateTransaction(
-                        transactionId: widget.transaction.id, retailerId: widget.transaction.retailerId,
-                        oldAmount: widget.transaction.amount, oldIsCredit: widget.transaction.isCredit,
-                        newAmount: newAmount, newDetails: detailsCtrl.text, newBillNumber: billCtrl.text, newDate: selectedDate,
-                        newImagePath: uploadedImageString,
-                      );
-                      TransactionModel updatedTransaction = TransactionModel(
-                        id: widget.transaction.id, retailerId: widget.transaction.retailerId, retailerName: widget.transaction.retailerName,
-                        amount: newAmount, isCredit: widget.transaction.isCredit, isCertified: widget.transaction.isCertified,
-                        details: detailsCtrl.text, billNumber: billCtrl.text, date: selectedDate,
-                        imagePath: uploadedImageString ?? widget.transaction.imagePath,
-                      );
-                      Navigator.pop(context, updatedTransaction);
-                    }
-                  } catch (e) {
-                    setState(() => _isUploading = false);
-                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e"), backgroundColor: Colors.red));
-                  }
-                },
-                child: _isUploading ? const CircularProgressIndicator(color: Colors.white) : const Text("SAVE CHANGES", style: TextStyle(fontSize: 16, color: Colors.white)),
+                  },
+                  child: _isUploading ? const CircularProgressIndicator(color: Colors.white) : const Text("SAVE CHANGES", style: TextStyle(fontSize: 16, color: Colors.white)),
+                ),
               ),
-            )
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }

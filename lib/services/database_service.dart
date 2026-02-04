@@ -167,6 +167,7 @@ class DatabaseService {
     required double oldAmount,
     required bool oldIsCredit,
     required double newAmount,
+    required bool newIsCredit,
     required String newDetails,
     required String newBillNumber,
     required DateTime newDate,
@@ -178,6 +179,7 @@ class DatabaseService {
 
     Map<String, dynamic> updateData = {
       'amount': newAmount,
+      'isCredit': newIsCredit,
       'details': newDetails,
       'billNumber': newBillNumber,
       'date': newDate,
@@ -187,7 +189,7 @@ class DatabaseService {
     batch.update(transRef, updateData);
 
     double reverseOld = oldIsCredit ? oldAmount : -oldAmount;
-    double applyNew = oldIsCredit ? -newAmount : newAmount;
+    double applyNew = newIsCredit ? -newAmount : newAmount;
     double netChange = reverseOld + applyNew;
 
     if (netChange != 0) {
