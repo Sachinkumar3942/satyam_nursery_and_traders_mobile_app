@@ -119,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Image.asset(
-              'assets/images/logoSmart-Bahi.png',
+              'assets/images/ledgorax.png',
               fit: BoxFit.cover,
               errorBuilder: (c, o, s) => const Icon(Icons.store, color: Colors.white),
             ),
@@ -128,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
         title: StreamBuilder<DocumentSnapshot>(
           stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
           builder: (context, snapshot) {
-            String displayName = "Smart-Bahi";
+            String displayName = "Ledgorax";
 
             if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
               final data = snapshot.data!.data() as Map<String, dynamic>;
@@ -213,11 +213,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 decoration: const BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: Colors.white,
-                                  image: DecorationImage(image: AssetImage('assets/images/logoSmart-Bahi.png'), fit: BoxFit.contain),
+                                  image: DecorationImage(image: AssetImage('assets/images/ledgorax.png'), fit: BoxFit.contain),
                                 ),
                               ),
                               const SizedBox(width: 15),
-                              const Text("Smart-Bahi", style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                              const Text("Ledgorax", style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
                             ],
                           ),
                         ),
