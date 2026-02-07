@@ -279,7 +279,7 @@ class DatabaseService {
           'body': 'Inactive 7+ days. Due: ₹${balance.toStringAsFixed(0)}',
           'retailerId': doc.id,
           'retailerPhone': data['phone'] ?? '',
-          'retailerName' : data['name'] ?? '',
+          'retailerName' : data['name'] ?? 'Customer',
           'balance': balance,
           'date': lastTs,
           'isRead': false,
