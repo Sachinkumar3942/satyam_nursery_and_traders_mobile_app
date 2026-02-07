@@ -253,7 +253,7 @@ class DatabaseService {
 
   Future<void> checkInactiveRetailers() async {
     final now = DateTime.now();
-    final fiveDaysAgo = now.subtract(const Duration(days: 5));
+    final fiveDaysAgo = now.subtract(const Duration(days: 7));
 
     QuerySnapshot snapshot = await _db.collection('shops').doc(shopId).collection('retailers').get();
 
@@ -276,9 +276,10 @@ class DatabaseService {
 
         batch.set(notifRef, {
           'title': 'Payment Reminder',
-          'body': 'Inactive 5+ days. Due: ₹${balance.toStringAsFixed(0)}',
+          'body': 'Inactive 7+ days. Due: ₹${balance.toStringAsFixed(0)}',
           'retailerId': doc.id,
           'retailerPhone': data['phone'] ?? '',
+          'retailerName' : data['name'] ?? '',
           'balance': balance,
           'date': lastTs,
           'isRead': false,

@@ -5,6 +5,7 @@ class NotificationModel {
   final String title;
   final String body;
   final String retailerId;
+  final String retailerName;
   final String retailerPhone; // Needed for the auto-message
   final double balance;      // Needed for the auto-message
   final DateTime date;
@@ -15,6 +16,7 @@ class NotificationModel {
     required this.title,
     required this.body,
     required this.retailerId,
+    required this.retailerName,
     required this.retailerPhone,
     required this.balance,
     required this.date,
@@ -27,6 +29,7 @@ class NotificationModel {
       title: doc['title'],
       body: doc['body'],
       retailerId: doc['retailerId'],
+      retailerName: doc['retailerName'] ?? '',
       retailerPhone: doc['retailerPhone'] ?? '',
       balance: (doc['balance'] ?? 0).toDouble(),
       date: (doc['date'] as Timestamp).toDate(),

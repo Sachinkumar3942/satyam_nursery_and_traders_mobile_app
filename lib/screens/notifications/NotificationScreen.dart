@@ -14,12 +14,15 @@ class NotificationScreen extends StatelessWidget {
 
     // 1. Prepare WhatsApp Message
     String phone = notif.retailerPhone;
+    String name = (notif.retailerName.isNotEmpty) ? notif.retailerName : "Customer";
     String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     if (!cleanPhone.startsWith('91')) cleanPhone = '91$cleanPhone';
 
     String dateStr = DateFormat('dd MMM yyyy').format(notif.date);
 
-    String message = "Namaste! Yeh Satyam Nursery ki taraf se ek reminder hai. "
+    // (We don't need notifTitle here for the WhatsApp message, so I removed it from here)
+
+    String message = "Namaste $name! Yeh Satyam Nursery ki taraf se ek reminder hai. "
         "$dateStr se aapse koi transactions nahi hui hai. "
         "Aapki bakaya rashi ₹${notif.balance.toStringAsFixed(0)} hai. "
         "Kripya jald se jald iska bhugtan karein.";
@@ -36,8 +39,7 @@ class NotificationScreen extends StatelessWidget {
       if (await canLaunchUrl(url)) {
         await launchUrl(url);
 
-        // 3. Auto-remove from list after sending
-        // Note: Make sure deleteNotification exists in your DatabaseService
+        // Auto-remove from list after sending
         db.deleteNotification(notif.id);
 
         if (context.mounted) {
@@ -63,6 +65,7 @@ class NotificationScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text("Notifications"),
         backgroundColor: Colors.blue[900],
+        foregroundColor: Colors.white,
       ),
       body: StreamBuilder<List<NotificationModel>>(
         stream: db.getNotifications(),
@@ -84,15 +87,14 @@ class NotificationScreen extends StatelessWidget {
             itemCount: snapshot.data!.length,
             itemBuilder: (context, index) {
               final notif = snapshot.data![index];
+              String retailerName = (notif.retailerName.isNotEmpty) ? notif.retailerName : "Customer";
+              String displayTitle = "${notif.title} for $retailerName";
 
-              // --- SWIPE TO DISMISS WIDGET ---
               return Dismissible(
-                key: Key(notif.id), // Unique key for deletion
-                direction: DismissDirection.horizontal, // Swipe Left or Right
+                key: Key(notif.id),
+                direction: DismissDirection.horizontal,
                 onDismissed: (direction) {
-                  // Remove from DB when swiped
                   db.deleteNotification(notif.id);
-
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text("Notification removed"), duration: Duration(seconds: 1)),
                   );
@@ -117,7 +119,8 @@ class NotificationScreen extends StatelessWidget {
                       backgroundColor: Colors.red[100],
                       child: const Icon(Icons.warning, color: Colors.red),
                     ),
-                    title: Text(notif.title, style: TextStyle(fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold)),
+                    // --- USING THE VARIABLE DEFINED ABOVE ---
+                    title: Text(displayTitle, style: TextStyle(fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold)),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
