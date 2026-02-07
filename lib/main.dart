@@ -6,11 +6,11 @@ import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/screens/login/login_screen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
+import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; // Import the new provider
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  // Safe to keep this if you plan to use background alarms later
   await AndroidAlarmManager.initialize();
   runApp(const MyApp());
 }
@@ -31,17 +31,22 @@ class MyApp extends StatelessWidget {
           initialData: null,
         ),
 
-        // 2. Database Service (GLOBAL ACCESS)
-        // ProxyProvider takes the User from the stream above and creates the DatabaseService
-        ProxyProvider<User?, DatabaseService>(
-          update: (_, user, __) => DatabaseService(
-            // If logged in, use UID. If not, use 'temp' (Login screen protects this anyway)
+        // 2. App Mode Provider (Wholesale vs Retail State)
+        ChangeNotifierProvider(create: (_) => AppModeProvider()),
+
+        // 3. Database Service (GLOBAL ACCESS)
+        // ProxyProvider2 listens to BOTH:
+        //  - User (to get the Shop ID)
+        //  - AppModeProvider (to get the correct collection: 'retailers' or 'customers')
+        ProxyProvider2<User?, AppModeProvider, DatabaseService>(
+          update: (_, user, appMode, __) => DatabaseService(
             shopId: user?.uid ?? 'temp_shop_id',
+            collectionPath: appMode.collectionName, // Dynamic Collection Path
           ),
         ),
       ],
 
-      // 3. Theme & Material App
+      // 4. Theme & Material App
       child: ValueListenableBuilder<ThemeMode>(
         valueListenable: themeNotifier,
         builder: (context, currentMode, child) {

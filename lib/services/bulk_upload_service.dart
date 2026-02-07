@@ -1,189 +1,121 @@
-import 'dart:convert';
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:convert';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart'; // <--- ADDED MISSING IMPORT
+import 'package:satyam_nursery_and_traders/services/database_service.dart';
 
 class BulkUploadService {
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final List<DateFormat> _dateFormats = [
+    DateFormat('dd-MM-yyyy'),
+    DateFormat('dd/MM/yyyy'),
+    DateFormat('yyyy-MM-dd'),
+    DateFormat('dd-MMM-yyyy'),
+  ];
 
-  // Get Current User ID
-  String? get currentUserId => FirebaseAuth.instance.currentUser?.uid;
-
-  // --- SMART DATE PARSER (The Fix) ---
-  DateTime _parseDate(String dateStr) {
-    if (dateStr.isEmpty) return DateTime.now();
-
-    // 1. Try Standard ISO (2025-01-25)
-    DateTime? isoDate = DateTime.tryParse(dateStr);
-    if (isoDate != null) return isoDate;
+  Future<String> pickAndUploadFile(BuildContext context) async {
+    final db = Provider.of<DatabaseService>(context, listen: false);
 
     try {
-      // 2. Try Local Formats (25/01/2025 or 25-01-2025)
-      // Replace slashes and dots with dashes to normalize
-      String cleanStr = dateStr.replaceAll('/', '-').replaceAll('.', '-');
-      List<String> parts = cleanStr.split('-');
-
-      if (parts.length == 3) {
-        int p1 = int.parse(parts[0]); // Day or Year
-        int p2 = int.parse(parts[1]); // Month
-        int p3 = int.parse(parts[2]); // Year or Day
-
-        // Case A: YYYY-MM-DD (Year is first)
-        if (p1 > 1000) {
-          return DateTime(p1, p2, p3);
-        }
-
-        // Case B: DD-MM-YYYY (Year is last - Common in India)
-        if (p3 > 1000) {
-          return DateTime(p3, p2, p1);
-        }
-      }
-    } catch (e) {
-      print("Date parse failed for '$dateStr', defaulting to Now.");
-    }
-
-    // 3. Fallback: If nothing works, use Today
-    return DateTime.now();
-  }
-
-  Future<String> pickAndUploadFile() async {
-    try {
-      // 1. Check Login
-      final String? shopId = currentUserId;
-      if (shopId == null) return "Error: You must be logged in.";
-
-      // 2. Pick File
       FilePickerResult? result = await FilePicker.platform.pickFiles(
-        type: FileType.any, // 'any' prevents greyed-out files on some Androids
-        allowMultiple: false,
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
       );
 
-      if (result == null) return "File selection cancelled";
-      String? path = result.files.single.path;
-      if (path == null) return "Error: Could not read file.";
+      if (result == null) return "Cancelled";
 
-      // 3. Extension Check
-      if (!path.toLowerCase().endsWith('.csv')) {
-        return "Error: Please select a .csv file";
+      File file = File(result.files.single.path!);
+      final input = file.openRead();
+      final fields = await input.transform(utf8.decoder).transform(const CsvToListConverter()).toList();
+
+      if (fields.isEmpty) return "File is empty";
+
+      // 2. Identify Headers
+      List<dynamic> headers = fields[0].map((e) => e.toString().toLowerCase().trim()).toList();
+
+      int nameIdx = headers.indexOf('name');
+      int phoneIdx = headers.indexOf('phone');
+      int amountIdx = headers.indexOf('amount');
+      if (amountIdx == -1) amountIdx = headers.indexOf('amountraw');
+
+      int typeIdx = headers.indexOf('type');
+      int detailsIdx = headers.indexOf('details');
+      int dateIdx = headers.indexOf('date');
+      if (dateIdx == -1) dateIdx = headers.indexOf('datestr');
+
+      if (nameIdx == -1 || amountIdx == -1) {
+        return "Error: Missing required columns (Name, Amount)";
       }
 
-      File file = File(path);
-      String fileContent;
+      int successCount = 0;
 
-      // 4. Read File (Try UTF-8, fallback to Latin-1 for Excel)
-      try {
-        fileContent = await file.readAsString(encoding: utf8);
-      } catch (e) {
-        fileContent = await file.readAsString(encoding: latin1);
-      }
-
-      List<List<dynamic>> fields = const CsvToListConverter().convert(fileContent);
-      if (fields.isEmpty) return "Error: File is empty";
-
-      // 5. Process Data
-      int count = 0;
-      WriteBatch batch = _db.batch();
-      int batchCount = 0;
-      Map<String, DocumentReference> retailerCache = {};
-
-      // Start from i=1 to skip Headers
+      // 3. Process Rows
       for (int i = 1; i < fields.length; i++) {
         List<dynamic> row = fields[i];
-        if (row.length < 5) continue;
+        if (row.isEmpty) continue;
 
-        // Extract Data
-        String name = row[0].toString().trim();
-        String phone = row[1].toString().trim();
-        String address = row[2].toString().trim();
-        String dateStr = row[3].toString().trim(); // Raw date string
+        String name = row[nameIdx].toString().trim();
+        if (name.isEmpty) continue;
 
-        // Clean Amount
-        String amountRaw = row[4].toString().replaceAll(',', '').replaceAll('"', '');
-        double amount = double.tryParse(amountRaw) ?? 0.0;
+        String phone = (phoneIdx != -1 && row.length > phoneIdx) ? row[phoneIdx].toString().trim() : "0000000000";
 
-        String type = row.length > 5 ? row[5].toString().trim().toLowerCase() : "";
-        String details = row.length > 6 ? row[6].toString().trim() : "Imported Entry";
+        double amount = 0;
+        try {
+          amount = double.parse(row[amountIdx].toString().replaceAll(',', '').trim());
+        } catch (e) {
+          continue;
+        }
 
-        if (name.isEmpty || amount == 0) continue;
+        String type = (typeIdx != -1 && row.length > typeIdx) ? row[typeIdx].toString().toLowerCase() : "credit";
+        bool isCredit = type.contains("credit") || type.contains("got") || type.contains("received");
 
-        bool isCredit = (type == "get" || type == "payment" || type == "received");
-        double impact = isCredit ? -amount : amount;
+        String details = (detailsIdx != -1 && row.length > detailsIdx) ? row[detailsIdx].toString() : "Bulk Import";
 
-        // --- FIX: USE SMART PARSER ---
-        DateTime date = _parseDate(dateStr);
-
-        // 6a. Find/Create Retailer
-        DocumentReference? retailerRef;
-        String cacheKey = phone.isNotEmpty ? phone : name;
-
-        if (retailerCache.containsKey(cacheKey)) {
-          retailerRef = retailerCache[cacheKey];
-        } else {
-          QuerySnapshot q = await _db.collection('shops').doc(shopId).collection('retailers')
-              .where('phone', isEqualTo: phone).limit(1).get();
-
-          if (q.docs.isNotEmpty) {
-            retailerRef = q.docs.first.reference;
-          } else {
-            retailerRef = _db.collection('shops').doc(shopId).collection('retailers').doc();
-            batch.set(retailerRef, {
-              'name': name,
-              'phone': phone,
-              'address': address,
-              'balance': 0.0,
-              'createdAt': FieldValue.serverTimestamp(),
-              'lastTransactionDate': FieldValue.serverTimestamp(),
-              'imagePath': '',
-            });
-            batchCount++;
+        DateTime customDate = DateTime.now();
+        if (dateIdx != -1 && row.length > dateIdx) {
+          String dateStr = row[dateIdx].toString().trim();
+          if (dateStr.isNotEmpty) {
+            customDate = _parseDate(dateStr);
           }
-          retailerCache[cacheKey] = retailerRef!;
         }
 
-        // 6b. Add Transaction
-        DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
+        // 4. Create Retailer/Customer Reference
+        // This function returns a DocumentReference so we can get the ID immediately
+        DocumentReference ref = await db.addRetailerReturnRef(name, phone, "Imported");
 
-        batch.set(transRef, {
-          'retailerId': retailerRef!.id,
-          'retailerName': name,
-          'amount': amount,
-          'isCredit': isCredit,
-          'isCertified': true,
-          'details': details,
-          'billNumber': 'IMPORT',
-          'date': Timestamp.fromDate(date), // Uses the correctly parsed date
-          'imagePath': '',
-        });
-        batchCount++;
+        await db.addTransaction(
+          retailerId: ref.id,
+          retailerName: name,
+          amount: amount,
+          isCredit: isCredit,
+          details: details,
+          billNumber: "IMP-${i}",
+          customDate: customDate,
+        );
 
-        // 6c. Update Balance & Last Date
-        batch.update(retailerRef, {
-          'balance': FieldValue.increment(impact),
-          // Only update "Last Active" if this transaction is newer than what we have?
-          // For simplicity in imports, we usually update it.
-          'lastTransactionDate': Timestamp.fromDate(date),
-        });
-        batchCount++;
-
-        count++;
-
-        if (batchCount >= 450) {
-          await batch.commit();
-          batch = _db.batch();
-          batchCount = 0;
-        }
+        successCount++;
       }
 
-      if (batchCount > 0) {
-        await batch.commit();
-      }
-
-      return "Success! Imported $count transactions.";
+      return "Success: Imported $successCount entries!";
 
     } catch (e) {
       return "Import Failed: $e";
+    }
+  }
+
+  DateTime _parseDate(String dateStr) {
+    for (var format in _dateFormats) {
+      try {
+        return format.parse(dateStr);
+      } catch (e) {}
+    }
+    try {
+      return DateTime.parse(dateStr);
+    } catch (e) {
+      return DateTime.now();
     }
   }
 }

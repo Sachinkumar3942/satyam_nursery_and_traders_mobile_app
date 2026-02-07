@@ -7,6 +7,7 @@ import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:intl/intl.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; // Import Provider
 
 // --- PDF IMPORTS ---
 import 'package:pdf/pdf.dart';
@@ -58,14 +59,13 @@ class _RetailerScreenState extends State<RetailerScreen> {
   }
 
   // ==============================================================================
-  // PDF REPORT GENERATOR (Customer List Report)
+  // PDF REPORT GENERATOR
   // ==============================================================================
   Future<void> _generateCustomerListReport(List<RetailerModel> retailers) async {
     final pdf = pw.Document();
     final font = await PdfGoogleFonts.robotoRegular();
     final boldFont = await PdfGoogleFonts.robotoBold();
 
-    // 1. Calculate Totals
     double totalYouGet = 0;
     double totalYouGive = 0;
 
@@ -74,7 +74,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
       if (r.balance < 0) totalYouGive += r.balance.abs();
     }
 
-    // Sort Alphabetically for the report (easier to find names in PDF)
     List<RetailerModel> sortedList = List.from(retailers);
     sortedList.sort((a, b) => a.name.compareTo(b.name));
 
@@ -85,11 +84,8 @@ class _RetailerScreenState extends State<RetailerScreen> {
         theme: pw.ThemeData.withFont(base: font, bold: boldFont),
         build: (pw.Context context) {
           return [
-            // --- HEADER ---
-            pw.Text("SATYAM TRADERS WHOLESALE", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+            pw.Text("SATYAM TRADERS LEDGER REPORT", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
             pw.SizedBox(height: 10),
-
-            // --- SUMMARY SECTION ---
             pw.Row(
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
@@ -103,25 +99,22 @@ class _RetailerScreenState extends State<RetailerScreen> {
                   pw.Column(
                       crossAxisAlignment: pw.CrossAxisAlignment.end,
                       children: [
-                        pw.Text("No. of Customers: ${retailers.length} (All)", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                        pw.Text("Report Date: ${DateFormat('dd MMM yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+                        pw.Text("Total Entries: ${retailers.length}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                        pw.Text("Date: ${DateFormat('dd MMM yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
                       ]
                   ),
                 ]
             ),
             pw.SizedBox(height: 20),
-
-            // --- TABLE ---
             pw.Table(
               border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
               columnWidths: {
-                0: const pw.FlexColumnWidth(3), // Name
-                1: const pw.FlexColumnWidth(2), // Details (Phone)
-                2: const pw.FlexColumnWidth(2), // You'll Get
-                3: const pw.FlexColumnWidth(2), // You'll Give
+                0: const pw.FlexColumnWidth(3),
+                1: const pw.FlexColumnWidth(2),
+                2: const pw.FlexColumnWidth(2),
+                3: const pw.FlexColumnWidth(2),
               },
               children: [
-                // Table Header
                 pw.TableRow(
                   decoration: const pw.BoxDecoration(color: PdfColors.grey200),
                   children: [
@@ -131,7 +124,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
                     _buildPdfCell("You'll Give", isHeader: true, alignRight: true),
                   ],
                 ),
-                // Table Data
                 ...sortedList.map((r) {
                   return pw.TableRow(
                     children: [
@@ -144,8 +136,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
                 }).toList(),
               ],
             ),
-
-            // --- FOOTER SUMMARY ---
             pw.SizedBox(height: 10),
             pw.Container(
                 alignment: pw.Alignment.centerRight,
@@ -162,10 +152,9 @@ class _RetailerScreenState extends State<RetailerScreen> {
       ),
     );
 
-    // Share/Print
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) async => pdf.save(),
-      name: 'Customer_List_Report.pdf',
+      name: 'Ledger_Report.pdf',
     );
   }
 
@@ -187,6 +176,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context);
+    final appMode = Provider.of<AppModeProvider>(context); // Gets app mode (Wholesale/Retail)
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = isDark ? Colors.blueAccent : Colors.blue[900];
 
@@ -200,40 +190,29 @@ class _RetailerScreenState extends State<RetailerScreen> {
 
           final allRetailers = snapshot.data!;
 
-          // =========================================================
-          // SORTING LOGIC: Newest Transaction First (Descending)
-          // =========================================================
           allRetailers.sort((a, b) {
             final dateA = a.lastTransactionDate;
             final dateB = b.lastTransactionDate;
-
-            // Handle nulls (No transaction yet) -> Move to bottom
             if (dateA == null && dateB == null) return 0;
             if (dateA == null) return 1;
             if (dateB == null) return -1;
-
-            // Compare dates (B compares to A for descending)
             return dateB.compareTo(dateA);
           });
-          // =========================================================
 
-          // 1. CALCULATE TOTALS
-          double totalYouGive = 0; // Green (Negative Balance)
-          double totalYouGet = 0; // Red (Positive Balance)
-
+          double totalYouGive = 0;
+          double totalYouGet = 0;
           for (var r in allRetailers) {
             if (r.balance < 0) totalYouGive += r.balance.abs();
             if (r.balance > 0) totalYouGet += r.balance;
           }
 
-          // 2. FILTER LIST
           final filteredList = allRetailers
               .where((r) => r.name.toLowerCase().contains(_searchQuery.toLowerCase()) || r.phone.contains(_searchQuery))
               .toList();
 
           return Column(
             children: [
-              // --- TOP DASHBOARD SECTION ---
+              // --- DASHBOARD ---
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
@@ -246,7 +225,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
                 ),
                 child: Column(
                   children: [
-                    // Summary Card
                     Container(
                       padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 10),
                       decoration: BoxDecoration(
@@ -259,7 +237,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
                       child: IntrinsicHeight(
                         child: Row(
                           children: [
-                            // YOU WILL GIVE (GREEN)
                             Expanded(
                               child: Column(
                                 children: [
@@ -270,7 +247,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
                               ),
                             ),
                             const VerticalDivider(thickness: 1, color: Colors.grey),
-                            // YOU WILL GET (RED)
                             Expanded(
                               child: Column(
                                 children: [
@@ -285,15 +261,13 @@ class _RetailerScreenState extends State<RetailerScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-
-                    // --- VIEW REPORTS BUTTON (UPDATED) ---
                     GestureDetector(
                       onTap: () {
                         if (allRetailers.isNotEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Generating Report...")));
                           _generateCustomerListReport(allRetailers);
                         } else {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No customers to report.")));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("No ${appMode.entityName.toLowerCase()}s to report.")));
                         }
                       },
                       child: Row(
@@ -310,7 +284,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
                 ),
               ),
 
-              // --- SEARCH BAR ---
+              // --- SEARCH ---
               Padding(
                 padding: const EdgeInsets.all(12.0),
                 child: Row(
@@ -327,7 +301,8 @@ class _RetailerScreenState extends State<RetailerScreen> {
                           onChanged: (val) => setState(() => _searchQuery = val),
                           style: TextStyle(color: isDark ? Colors.white : Colors.black),
                           decoration: InputDecoration(
-                            hintText: "Search Customer",
+                            // DYNAMIC HINT
+                            hintText: "Search ${appMode.entityName}",
                             hintStyle: TextStyle(color: Colors.grey[500], fontSize: 14),
                             prefixIcon: Icon(Icons.search, color: primaryColor),
                             border: InputBorder.none,
@@ -351,17 +326,18 @@ class _RetailerScreenState extends State<RetailerScreen> {
                 ),
               ),
 
-              // --- CUSTOMER LIST ---
+              // --- LIST ---
               Expanded(
                 child: filteredList.isEmpty
-                    ? Center(child: Text("No customers found", style: TextStyle(color: Colors.grey[500])))
+                // DYNAMIC EMPTY STATE
+                    ? Center(child: Text("No ${appMode.entityName.toLowerCase()}s found", style: TextStyle(color: Colors.grey[500])))
                     : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   itemCount: filteredList.length,
                   itemBuilder: (context, index) {
                     final retailer = filteredList[index];
-                    bool isPositive = retailer.balance > 0; // Red (Get)
-                    bool isNegative = retailer.balance < 0; // Green (Give)
+                    bool isPositive = retailer.balance > 0;
+                    bool isNegative = retailer.balance < 0;
 
                     return Card(
                       color: Theme.of(context).cardColor,
@@ -383,7 +359,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
                                 radius: 22,
                                 backgroundColor: isDark ? Colors.blueAccent.withOpacity(0.2) : Colors.blue[50],
                                 child: Text(
-                                  retailer.name.isNotEmpty ? retailer.name[0].toUpperCase() : "C",
+                                  retailer.name.isNotEmpty ? retailer.name[0].toUpperCase() : "?",
                                   style: TextStyle(fontWeight: FontWeight.bold, color: primaryColor, fontSize: 18),
                                 ),
                               ),
@@ -455,17 +431,19 @@ class _RetailerScreenState extends State<RetailerScreen> {
         },
       ),
 
+      // --- DYNAMIC FLOATING ACTION BUTTON ---
       floatingActionButton: FloatingActionButton.extended(
         heroTag: null,
         backgroundColor: Colors.red[800],
         icon: const Icon(Icons.person_add, color: Colors.white),
-        label: const Text("ADD CUSTOMER", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: () => _showAddRetailerDialog(context, dbService),
+        // DYNAMIC LABEL: "ADD RETAILER" vs "ADD CUSTOMER"
+        label: Text("ADD ${appMode.entityName.toUpperCase()}", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        onPressed: () => _showAddRetailerDialog(context, dbService, appMode.entityName),
       ),
     );
   }
 
-  void _showAddRetailerDialog(BuildContext context, DatabaseService db) {
+  void _showAddRetailerDialog(BuildContext context, DatabaseService db, String entityName) {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
     final addressCtrl = TextEditingController();
@@ -473,14 +451,17 @@ class _RetailerScreenState extends State<RetailerScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text("Add New Customer"),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: "Name", icon: Icon(Icons.person))),
-            TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: "Phone Number", icon: Icon(Icons.phone))),
-            TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: "Address", icon: Icon(Icons.location_on))),
-          ],
+        // DYNAMIC TITLE
+        title: Text("Add New $entityName"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: "Name", icon: Icon(Icons.person))),
+              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: "Phone Number", icon: Icon(Icons.phone))),
+              TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: "Address", icon: Icon(Icons.location_on))),
+            ],
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
@@ -489,7 +470,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
               if (nameCtrl.text.isNotEmpty && phoneCtrl.text.isNotEmpty) {
                 db.addRetailer(nameCtrl.text, phoneCtrl.text, addressCtrl.text);
                 Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Customer Added!")));
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("$entityName Added!")));
               }
             },
             child: const Text("Save"),

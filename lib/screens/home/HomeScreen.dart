@@ -16,7 +16,8 @@ import 'package:satyam_nursery_and_traders/screens/home/widgets/retailer.dart';
 import 'package:satyam_nursery_and_traders/screens/notifications/NotificationScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/profile/ShopProfileScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/chatbot/ChatbotScreen.dart';
-import 'package:intl/intl.dart'; // Import for NumberFormat
+import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart';
+import 'package:intl/intl.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -28,8 +29,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
   int bannerIndex = 0;
-
-  // --- CURRENCY FORMATTER ---
   final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   final List<String> banners = [
@@ -77,7 +76,7 @@ class _HomeScreenState extends State<HomeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Opening File Picker..."), duration: Duration(seconds: 1)));
 
     try {
-      String result = await BulkUploadService().pickAndUploadFile();
+      String result = await BulkUploadService().pickAndUploadFile(context);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(result),
@@ -100,6 +99,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final appMode = Provider.of<AppModeProvider>(context);
+
     final List<Widget> pages = [
       _buildHomeBody(context),
       const CollectionScreen(),
@@ -129,21 +130,24 @@ class _HomeScreenState extends State<HomeScreen> {
           stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
           builder: (context, snapshot) {
             String displayName = "Ledgorax";
-
             if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
               final data = snapshot.data!.data() as Map<String, dynamic>;
               if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) {
                 displayName = data['ownerName'];
               }
             }
-
-            return Text(
-              displayName,
-              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(displayName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                Text(appMode.isWholesale ? "Wholesale Mode" : "Retail Mode", style: const TextStyle(fontSize: 10, color: Colors.white70))
+              ],
             );
           },
         ),
         actions: [
+          // Wrench Removed from here
+
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
@@ -185,22 +189,19 @@ class _HomeScreenState extends State<HomeScreen> {
       endDrawer: Drawer(
         child: Column(
           children: [
+            // Drawer Header
             StreamBuilder<DocumentSnapshot>(
                 stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
                 builder: (context, snapshot) {
                   String shopName = "Satyam Nursery";
                   String shopPhone = "Owner";
-
                   if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
                     final data = snapshot.data!.data() as Map<String, dynamic>;
                     if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) shopName = data['ownerName'];
                     if (data['shopPhone'] != null && data['shopPhone'].toString().trim().isNotEmpty) shopPhone = data['shopPhone'];
                   }
-
                   return DrawerHeader(
-                    decoration: BoxDecoration(
-                      color: isDark ? Colors.grey[900] : Colors.blue[900],
-                    ),
+                    decoration: BoxDecoration(color: isDark ? Colors.grey[900] : Colors.blue[900]),
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -210,11 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Container(
                                 width: 50, height: 50,
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white,
-                                  image: DecorationImage(image: AssetImage('assets/images/ledgorax.png'), fit: BoxFit.contain),
-                                ),
+                                decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white, image: DecorationImage(image: AssetImage('assets/images/ledgorax.png'), fit: BoxFit.contain)),
                               ),
                               const SizedBox(width: 15),
                               const Text("Ledgorax", style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
@@ -233,40 +230,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 }
             ),
-            ListTile(
-              leading: const Icon(Icons.person),
-              title: const Text("My Profile"),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.push(context, MaterialPageRoute(builder: (context) => const ShopProfileScreen()));
+
+            // WHOLESALE / RETAIL TOGGLE
+            Consumer<AppModeProvider>(
+              builder: (context, mode, child) {
+                return Container(
+                  color: mode.isWholesale ? Colors.blue.withOpacity(0.1) : Colors.green.withOpacity(0.1),
+                  child: SwitchListTile(
+                    title: Text(mode.isWholesale ? "Wholesale Mode" : "Retail Mode", style: TextStyle(fontWeight: FontWeight.bold, color: mode.isWholesale ? Colors.blue[900] : Colors.green[900])),
+                    subtitle: Text(mode.isWholesale ? "Managing Retailers" : "Managing Customers"),
+                    secondary: Icon(mode.isWholesale ? Icons.domain : Icons.store, color: mode.isWholesale ? Colors.blue : Colors.green),
+                    value: mode.isWholesale,
+                    activeColor: Colors.blue[900],
+                    inactiveThumbColor: Colors.green,
+                    inactiveTrackColor: Colors.green[200],
+                    onChanged: (val) {
+                      mode.toggleMode(val);
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Switched to ${val ? 'Wholesale' : 'Retail'} Database")));
+                    },
+                  ),
+                );
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.upload_file),
-              title: const Text("Import CSV/PDF"),
-              onTap: _handleImport,
-            ),
             const Divider(),
+
+            ListTile(leading: const Icon(Icons.person), title: const Text("My Profile"), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (context) => const ShopProfileScreen())); }),
+            ListTile(leading: const Icon(Icons.upload_file), title: const Text("Import CSV/PDF"), onTap: _handleImport),
+
+            // --- FIX DATA BUTTON (Added here) ---
             ListTile(
-              leading: const Icon(Icons.logout, color: Colors.red),
-              title: const Text("Logout", style: TextStyle(color: Colors.red)),
-              onTap: _handleLogout,
+              leading: const Icon(Icons.build, color: Colors.orange),
+              title: const Text("Fix Old Data (Migration)", style: TextStyle(color: Colors.orange)),
+              onTap: () async {
+                Navigator.pop(context); // Close Drawer
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Fixing old data... please wait")));
+                await Provider.of<DatabaseService>(context, listen: false).runMigration();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Data Fixed! Refreshing...")));
+                }
+              },
             ),
+
+            const Divider(),
+            ListTile(leading: const Icon(Icons.logout, color: Colors.red), title: const Text("Logout", style: TextStyle(color: Colors.red)), onTap: _handleLogout),
           ],
         ),
       ),
 
       body: pages[_selectedIndex],
-
-      // --- FLOATING ACTION BUTTON ---
-      floatingActionButton: _selectedIndex == 2
-          ? FloatingActionButton.extended(
-        backgroundColor: Colors.red[800],
-        icon: const Icon(Icons.person_add, color: Colors.white),
-        label: const Text("ADD CUSTOMER", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: () => _showAddRetailerDialog(context, Provider.of<DatabaseService>(context, listen: false)),
-      )
-          : null, // Hidden on Dashboard
 
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
@@ -276,10 +288,10 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: Theme.of(context).bottomNavigationBarTheme.backgroundColor,
         type: BottomNavigationBarType.fixed,
         elevation: 10,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: "Dashboard"),
-          BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_rounded), label: "Collections"),
-          BottomNavigationBarItem(icon: Icon(Icons.people_alt_rounded), label: "Retailers"),
+        items: [
+          const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: "Dashboard"),
+          const BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_rounded), label: "Collections"),
+          BottomNavigationBarItem(icon: const Icon(Icons.people_alt_rounded), label: "${appMode.entityName}s"),
         ],
       ),
     );
@@ -287,6 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHomeBody(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context);
+    final appMode = Provider.of<AppModeProvider>(context);
     bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     return SingleChildScrollView(
@@ -299,8 +312,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshotTrans.hasData) {
                   final now = DateTime.now();
                   for (var t in snapshotTrans.data!) {
-                    if (t.isCredit &&
-                        t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
+                    if (t.isCredit && t.date.year == now.year && t.date.month == now.month && t.date.day == now.day) {
                       todaysCollection += t.amount;
                     }
                   }
@@ -318,33 +330,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
                       return Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).appBarTheme.backgroundColor,
-                          borderRadius: const BorderRadius.only(
-                            bottomLeft: Radius.circular(24),
-                            bottomRight: Radius.circular(24),
-                          ),
-                        ),
+                        decoration: BoxDecoration(color: Theme.of(context).appBarTheme.backgroundColor, borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(24), bottomRight: Radius.circular(24))),
                         child: Row(
                           children: [
-                            Expanded(
-                              child: _buildSummaryCard(
-                                  "Today's Collection",
-                                  "₹ ${_currencyFormat.format(todaysCollection)}",
-                                  Icons.check_circle,
-                                  Colors.green
-                              ),
-                            ),
+                            Expanded(child: _buildSummaryCard("Today's Collection", "₹ ${_currencyFormat.format(todaysCollection)}", Icons.check_circle, Colors.green)),
                             const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildSummaryCard(
-                                  "Market Dues",
-                                  // --- APPLIED CURRENCY FORMAT HERE ---
-                                  "₹ ${_currencyFormat.format(totalDues)}",
-                                  Icons.pending_actions,
-                                  Colors.orange
-                              ),
-                            ),
+                            Expanded(child: _buildSummaryCard("${appMode.entityName} Dues", "₹ ${_currencyFormat.format(totalDues)}", Icons.pending_actions, Colors.orange)),
                           ],
                         ),
                       );
@@ -354,42 +345,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
 
           const SizedBox(height: 20),
-
-          SizedBox(
-            height: 160,
-            child: PageView(
-              onPageChanged: (value) => setState(() => bannerIndex = value),
-              children: [for (String banner in banners) ItemBanner(image: banner)],
-            ),
-          ),
+          SizedBox(height: 160, child: PageView(onPageChanged: (value) => setState(() => bannerIndex = value), children: [for (String banner in banners) ItemBanner(image: banner)])),
           const SizedBox(height: 8),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [for (int i = 0; i < banners.length; i++) AnimatedContainer(duration: const Duration(milliseconds: 300), margin: const EdgeInsets.symmetric(horizontal: 3), height: 6, width: (bannerIndex == i) ? 16 : 6, decoration: BoxDecoration(borderRadius: BorderRadius.circular(3), color: (bannerIndex == i) ? (isDark ? Colors.blueAccent : Colors.blue[900]) : Colors.grey[300]))]),
 
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (int i = 0; i < banners.length; i++)
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 300),
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  height: 6,
-                  width: (bannerIndex == i) ? 16 : 6,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(3),
-                    color: (bannerIndex == i)
-                        ? (isDark ? Colors.blueAccent : Colors.blue[900])
-                        : Colors.grey[300],
-                  ),
-                ),
-            ],
-          ),
-
-          // --- QUICK ACTIONS ---
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildQuickAction(Icons.person_add, "Add Retailer", Colors.purple, () => setState(() => _selectedIndex = 2)),
+                _buildQuickAction(Icons.person_add, "Add ${appMode.entityName}", Colors.purple, () => setState(() => _selectedIndex = 2)),
                 _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
                 _buildQuickAction(Icons.chat_bubble, "Help", Colors.blueGrey, _openChatbot),
               ],
@@ -397,21 +362,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
 
           const Divider(),
-
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            title: Text("My Retailers",
-                style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                    color: isDark ? Colors.white : Colors.black87
-                )
-            ),
-            trailing: TextButton(
-              onPressed: () => setState(() => _selectedIndex = 2),
-              child: const Text("View All"),
-            ),
-          ),
+          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 20), title: Text("My ${appMode.entityName}s", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: isDark ? Colors.white : Colors.black87)), trailing: TextButton(onPressed: () => setState(() => _selectedIndex = 2), child: const Text("View All"))),
 
           SizedBox(
             height: 110,
@@ -419,7 +370,7 @@ class _HomeScreenState extends State<HomeScreen> {
               stream: dbService.getRetailers(),
               builder: (context, snapshot) {
                 if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-                if (snapshot.data!.isEmpty) return const Center(child: Text("No retailers yet."));
+                if (snapshot.data!.isEmpty) return Center(child: Text("No ${appMode.entityName.toLowerCase()}s yet."));
 
                 final retailers = snapshot.data!;
                 return ListView.builder(
@@ -453,42 +404,8 @@ class _HomeScreenState extends State<HomeScreen> {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(isDark ? 0.3 : 0.1),
-              blurRadius: 4,
-              offset: const Offset(0, 2)
-          )
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: iconColor),
-              const SizedBox(width: 4),
-              Expanded(
-                  child: Text(title,
-                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey),
-                      overflow: TextOverflow.ellipsis
-                  )
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(amount,
-              style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: isDark ? Colors.blueAccent : Colors.blue[900]
-              )
-          ),
-        ],
-      ),
+      decoration: BoxDecoration(color: Theme.of(context).cardColor, borderRadius: BorderRadius.circular(12), boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.1), blurRadius: 4, offset: const Offset(0, 2))]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [Icon(icon, size: 16, color: iconColor), const SizedBox(width: 4), Expanded(child: Text(title, style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.grey), overflow: TextOverflow.ellipsis))]), const SizedBox(height: 8), Text(amount, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.blueAccent : Colors.blue[900]))]),
     );
   }
 
@@ -496,58 +413,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
       onTap: onTap,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: color.withOpacity(isDark ? 0.2 : 0.1),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: isDark ? color.withOpacity(0.9) : color),
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: isDark ? Colors.white70 : Colors.black87
-          )),
-        ],
-      ),
-    );
-  }
-
-  void _showAddRetailerDialog(BuildContext context, DatabaseService db) {
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final addressCtrl = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("Add New Customer"),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: "Name", icon: Icon(Icons.person))),
-            TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: "Phone Number", icon: Icon(Icons.phone))),
-            TextField(controller: addressCtrl, decoration: const InputDecoration(labelText: "Address", icon: Icon(Icons.location_on))),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-          ElevatedButton(
-            onPressed: () {
-              if (nameCtrl.text.isNotEmpty && phoneCtrl.text.isNotEmpty) {
-                db.addRetailer(nameCtrl.text, phoneCtrl.text, addressCtrl.text);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Customer Added!")));
-              }
-            },
-            child: const Text("Save"),
-          ),
-        ],
-      ),
+      child: Column(children: [Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: color.withOpacity(isDark ? 0.2 : 0.1), shape: BoxShape.circle), child: Icon(icon, color: isDark ? color.withOpacity(0.9) : color)), const SizedBox(height: 6), Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: isDark ? Colors.white70 : Colors.black87))]),
     );
   }
 }

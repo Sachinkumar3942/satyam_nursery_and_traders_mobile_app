@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_firestore/cloud_firestore.dart'; // Needed for snapshot handling if explicit types are used
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 
 class ShopProfileScreen extends StatefulWidget {
@@ -24,13 +24,17 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
 
   void _loadData() async {
     final db = Provider.of<DatabaseService>(context, listen: false);
-    // Listen to the stream once to populate initial data
+
+    // Get the stream and take the first snapshot
     var snap = await db.getShopProfile().first;
+
     if (snap.exists && snap.data() != null) {
       var data = snap.data() as Map<String, dynamic>;
-      _nameCtrl.text = data['ownerName'] ?? "";
-      _phoneCtrl.text = data['shopPhone'] ?? "";
-      _addressCtrl.text = data['shopAddress'] ?? "";
+      setState(() {
+        _nameCtrl.text = data['ownerName'] ?? "";
+        _phoneCtrl.text = data['shopPhone'] ?? "";
+        _addressCtrl.text = data['shopAddress'] ?? "";
+      });
     }
   }
 
@@ -39,11 +43,14 @@ class _ShopProfileScreenState extends State<ShopProfileScreen> {
     final db = Provider.of<DatabaseService>(context, listen: false);
 
     try {
-      await db.updateShopProfile(
-        name: _nameCtrl.text.trim(),
-        phone: _phoneCtrl.text.trim(),
-        address: _addressCtrl.text.trim(),
-      );
+      // --- FIX IS HERE ---
+      // We must pass a Map {} with specific keys matching your database
+      await db.updateShopProfile({
+        'ownerName': _nameCtrl.text.trim(),
+        'shopPhone': _phoneCtrl.text.trim(),
+        'shopAddress': _addressCtrl.text.trim(),
+      });
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Profile Updated Successfully!"), backgroundColor: Colors.green));
         Navigator.pop(context);
