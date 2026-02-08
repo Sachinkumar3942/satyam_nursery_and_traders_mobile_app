@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
@@ -30,7 +30,6 @@ class CustomerDetailScreen extends StatefulWidget {
 
 class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   final Telephony telephony = Telephony.instance;
-  // Define the Indian Currency Formatter
   final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
   // 1. DIRECT CALL
@@ -70,7 +69,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   }
 
   // ==============================================================================
-  // 4. GENERATE PDF REPORT
+  // 4. GENERATE PDF REPORT (Takes a filtered list)
   // ==============================================================================
   Future<void> _generatePdf(List<TransactionModel> transactions) async {
     final pdf = pw.Document();
@@ -293,11 +292,92 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
+  // ==============================================================================
+  // 5. SHOW PDF OPTIONS (Date Selection Logic)
+  // ==============================================================================
+  void _showPdfOptions(List<TransactionModel> allTransactions) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("Select Report Period"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.history, color: Colors.blue),
+              title: const Text("All Time (Complete History)"),
+              subtitle: const Text("Generate full statement"),
+              onTap: () {
+                Navigator.pop(context);
+                _generatePdf(allTransactions); // Generate with all data
+              },
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.date_range, color: Colors.purple),
+              title: const Text("Custom Date Range"),
+              subtitle: const Text("Select Start and End Date"),
+              onTap: () async {
+                Navigator.pop(context); // Close dialog first to show picker
+                final DateTimeRange? picked = await showDateRangePicker(
+                  context: context,
+                  firstDate: DateTime(2000),
+                  lastDate: DateTime(2100),
+                  builder: (context, child) {
+                    return Theme(
+                      data: Theme.of(context).copyWith(
+                        colorScheme: ColorScheme.light(
+                          primary: Colors.blue[900]!, // Header background color
+                          onPrimary: Colors.white, // Header text color
+                          onSurface: Colors.black, // Body text color
+                        ),
+                      ),
+                      child: child!,
+                    );
+                  },
+                );
+
+                if (picked != null) {
+                  // Filter transactions based on date range
+                  // Logic: Transaction Date >= Start Date AND Transaction Date <= End Date (end of day)
+                  final start = picked.start;
+                  final end = picked.end.add(const Duration(days: 1)).subtract(const Duration(seconds: 1));
+
+                  final filteredList = allTransactions.where((t) {
+                    return t.date.isAfter(start.subtract(const Duration(seconds: 1))) &&
+                        t.date.isBefore(end.add(const Duration(seconds: 1)));
+                  }).toList();
+
+                  if (filteredList.isNotEmpty) {
+                    _generatePdf(filteredList);
+                  } else {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text("No transactions found in the selected range.")),
+                      );
+                    }
+                  }
+                }
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Cancel"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==============================================================================
+  // BUILD METHOD
+  // ==============================================================================
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context, listen: false);
-
-    // --- THEME VARIABLES ---
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -305,13 +385,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final appBarColor = theme.appBarTheme.backgroundColor;
     final cardColor = theme.cardColor;
     final textColor = isDark ? Colors.white : Colors.black87;
-    // Fix: Force non-nullable color
     final Color subTextColor = isDark ? Colors.grey[400]! : Colors.grey[600]!;
-
     final dateHeaderColor = isDark ? Colors.grey[800] : Colors.grey[300];
     final dateHeaderText = isDark ? Colors.white70 : Colors.black54;
-
-    // Chips for amounts (Nullable is fine here for decoration)
     final greenBg = isDark ? Colors.green[900]!.withOpacity(0.3) : Colors.green[50];
     final redBg = isDark ? Colors.red[900]!.withOpacity(0.3) : Colors.red[50];
     final greenText = isDark ? Colors.greenAccent : Colors.green[800];
@@ -320,31 +396,22 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     return StreamBuilder<List<TransactionModel>>(
       stream: dbService.getTransactions(widget.retailer.id),
       builder: (context, snapshot) {
-        // --- 1. HANDLE LOADING/ERROR ---
         if (snapshot.hasError) return Scaffold(appBar: AppBar(), body: Center(child: Text("Error: ${snapshot.error}")));
         if (snapshot.connectionState == ConnectionState.waiting) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
 
         final transactions = snapshot.data ?? [];
 
-        // =========================================================
-        // FIX: PRE-CALCULATE BALANCES TO PREVENT SCROLL DRIFT
-        // =========================================================
-
-        // Step A: Calculate True Live Balance
         double liveBalance = 0;
         for (var t in transactions) {
           if (t.isCredit) liveBalance -= t.amount;
           else liveBalance += t.amount;
         }
 
-        // Step B: Calculate Row-by-Row Balance (Newest -> Oldest)
         List<double> rowBalances = [];
         double tempBal = liveBalance;
 
         for (var item in transactions) {
-          rowBalances.add(tempBal); // Store balance for this row
-
-          // Reverse math to get balance BEFORE this transaction
+          rowBalances.add(tempBal);
           if (item.isCredit) tempBal += item.amount;
           else tempBal -= item.amount;
         }
@@ -398,7 +465,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 icon: const Icon(Icons.call, color: Colors.white),
                 onPressed: () => _makePhoneCall(widget.retailer.phone),
               ),
-              // FIX BUTTON
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 onSelected: (value) async {
@@ -423,7 +489,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
           ),
           body: Column(
             children: [
-              // --- TOP SUMMARY ---
               Container(
                 color: appBarColor,
                 padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
@@ -448,7 +513,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                // --- FORMATTED LIVE BALANCE ---
                                 "₹ ${_currencyFormat.format(liveBalance.abs())}",
                                 style: TextStyle(
                                   fontSize: 22,
@@ -483,16 +547,16 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 ),
               ),
 
-              // --- ACTION BUTTONS ---
               Container(
                 color: cardColor,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    // --- CHANGED: Now calls _showPdfOptions instead of direct generate ---
                     _buildActionIcon(Icons.picture_as_pdf, "Report", () {
                       if (transactions.isNotEmpty) {
-                        _generatePdf(transactions);
+                        _showPdfOptions(transactions);
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
                       }
@@ -504,7 +568,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               ),
               const SizedBox(height: 8),
 
-              // --- TRANSACTION LIST ---
               Expanded(
                 child: transactions.isEmpty
                     ? Center(child: Text("No entries yet.", style: TextStyle(color: subTextColor)))
@@ -545,14 +608,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                // --- FIX: EXPANDED TO PREVENT OVERFLOW IN LIST ITEM ---
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
                                       const SizedBox(height: 4),
-                                      // --- FORMATTED ROW BALANCE ---
                                       Text("Bal. ₹ ${_currencyFormat.format(displayRowBal)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
                                       const SizedBox(height: 4),
                                       Text(
@@ -571,7 +632,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                     color: item.isCredit ? greenBg : redBg,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
-                                  // --- FIX: FITTEDBOX TO PREVENT AMOUNT BOX OVERFLOW ---
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
                                     child: Text("₹ ${_currencyFormat.format(item.amount)}",
@@ -589,11 +649,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 ),
               ),
 
-              // --- BOTTOM BUTTONS (WRAPPED IN SAFE AREA) ---
               Container(
-                color: cardColor, // Background extends to edge
+                color: cardColor,
                 child: SafeArea(
-                  top: false, // Don't pad top
+                  top: false,
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     child: Row(
@@ -644,18 +703,30 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
-  // --- UPDATED DIALOG WITH DATE PICKER ---
+  // ==============================================================================
+  // DIALOG (Fixed Overflow)
+  // ==============================================================================
   void _showAddEntryDialog(BuildContext context, DatabaseService db, bool isCredit) {
     final amountCtrl = TextEditingController();
     final detailsCtrl = TextEditingController();
     final billCtrl = TextEditingController();
 
-    // 1. Initialize Date
     DateTime selectedDate = DateTime.now();
+    File? selectedImage;
+    // --- HELPER TO PICK IMAGE FROM GALLERY OR CAMERA ---
+    Future<void> pickImage(ImageSource source, StateSetter setStateDialog) async {
+      final ImagePicker picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: source, imageQuality: 50);
+      if (image != null) {
+        setStateDialog(() {
+          selectedImage = File(image.path);
+        });
+      }
+    }
 
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder( // 2. Wrap in StatefulBuilder for dialog state update
+      builder: (ctx) => StatefulBuilder(
           builder: (context, setStateDialog) {
             return AlertDialog(
               title: Text(isCredit ? "You Received Payment" : "You Gave Items"),
@@ -671,12 +742,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 
                     const SizedBox(height: 20),
 
-                    // 3. Date Picker UI (FIXED OVERFLOW)
+                    // DATE PICKER
                     Row(
                       children: [
                         const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
                         const SizedBox(width: 10),
-                        // --- FIX: EXPANDED TO PREVENT OVERFLOW IN DIALOG ---
                         Expanded(
                           child: Text(
                               "Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}",
@@ -693,13 +763,66 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                               lastDate: DateTime(2100),
                             );
                             if (picked != null) {
-                              setStateDialog(() => selectedDate = picked); // Update dialog state
+                              setStateDialog(() => selectedDate = picked);
                             }
                           },
                           child: const Text("CHANGE"),
                         ),
                       ],
                     ),
+
+                    const SizedBox(height: 10),
+                    const Divider(),
+
+                    // --- IMAGE PICKER UI (FIXED OVERFLOW) ---
+                    Row(
+                      children: [
+                        const Icon(Icons.attachment, color: Colors.grey),
+                        const SizedBox(width: 10),
+                        const Expanded(child: Text("Attach Bill / Photo", overflow: TextOverflow.ellipsis)),
+
+                        IconButton(
+                          icon: const Icon(Icons.camera_alt, color: Colors.blue),
+                          onPressed: () => pickImage(ImageSource.camera, setStateDialog),
+                        ),
+                        // --- GALLERY BUTTON ADDED HERE ---
+                        IconButton(
+                          icon: const Icon(Icons.photo, color: Colors.purple),
+                          onPressed: () => pickImage(ImageSource.gallery, setStateDialog),
+                        ),
+                      ],
+                    ),
+
+                    // --- IMAGE PREVIEW ---
+                    if (selectedImage != null)
+                      Stack(
+                        children: [
+                          Container(
+                            margin: const EdgeInsets.only(top: 10),
+                            height: 150,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Colors.grey),
+                              borderRadius: BorderRadius.circular(8),
+                              image: DecorationImage(
+                                image: FileImage(selectedImage!),
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 5, right: 5,
+                            child: InkWell(
+                              onTap: () => setStateDialog(() => selectedImage = null),
+                              child: const CircleAvatar(
+                                radius: 12,
+                                backgroundColor: Colors.red,
+                                child: Icon(Icons.close, size: 16, color: Colors.white),
+                              ),
+                            ),
+                          )
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -709,6 +832,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
                   onPressed: () async {
                     if (amountCtrl.text.isNotEmpty) {
+                      String? base64Image;
+                      if (selectedImage != null) {
+                        List<int> imageBytes = await selectedImage!.readAsBytes();
+                        base64Image = base64Encode(imageBytes);
+                      }
+
                       await db.addTransaction(
                         retailerId: widget.retailer.id,
                         retailerName: widget.retailer.name,
@@ -716,7 +845,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                         isCredit: isCredit,
                         details: detailsCtrl.text,
                         billNumber: billCtrl.text,
-                        customDate: selectedDate, // 4. Pass selected date
+                        customDate: selectedDate,
+                        imagePath: base64Image,
                       );
                       Navigator.pop(ctx);
                     }

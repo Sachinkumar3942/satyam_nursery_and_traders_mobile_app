@@ -165,10 +165,10 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
             ),
           ),
 
-          // --- BOTTOM ACTION BUTTONS (SAFE AREA FIXED) ---
+          // --- BOTTOM ACTION BUTTONS ---
           Container(
-            color: Theme.of(context).cardColor, // Extends background color to bottom edge
-            child: SafeArea( // Ensures buttons are above the gesture bar
+            color: Theme.of(context).cardColor,
+            child: SafeArea(
               top: false,
               child: Container(
                 padding: const EdgeInsets.all(16),
@@ -257,7 +257,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
   late TextEditingController detailsCtrl;
   late TextEditingController billCtrl;
   late DateTime selectedDate;
-  late bool _isCredit;
+  late bool _isCredit; // true = Received (Green), false = Gave (Red)
 
   File? _newImageFile;
   bool _isUploading = false;
@@ -272,32 +272,69 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
     _isCredit = widget.transaction.isCredit;
   }
 
+  // --- UPDATED: PICK IMAGE DIALOG (Camera or Gallery) ---
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.camera, imageQuality: 25);
-    if (pickedFile != null) {
-      setState(() {
-        _newImageFile = File(pickedFile.path);
-      });
-    }
+    showModalBottomSheet(
+      context: context,
+      builder: (BuildContext ctx) {
+        return SafeArea(
+          child: Wrap(
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.camera_alt),
+                title: const Text('Take a Photo'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final picker = ImagePicker();
+                  final pickedFile = await picker.pickImage(source: ImageSource.camera, imageQuality: 50);
+                  if (pickedFile != null) {
+                    setState(() {
+                      _newImageFile = File(pickedFile.path);
+                    });
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library),
+                title: const Text('Choose from Gallery'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  final picker = ImagePicker();
+                  final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 50);
+                  if (pickedFile != null) {
+                    setState(() {
+                      _newImageFile = File(pickedFile.path);
+                    });
+                  }
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildPreviewImage() {
     if (_newImageFile != null) {
-      return Image.file(_newImageFile!, fit: BoxFit.cover);
+      return Image.file(_newImageFile!, width: double.infinity, height: 200, fit: BoxFit.cover);
     } else if (widget.transaction.imagePath.isNotEmpty) {
       if (widget.transaction.imagePath.startsWith('http')) {
-        return Image.network(widget.transaction.imagePath, fit: BoxFit.cover);
+        return Image.network(widget.transaction.imagePath, width: double.infinity, height: 200, fit: BoxFit.cover);
       } else {
-        return Image.memory(base64Decode(widget.transaction.imagePath), fit: BoxFit.cover);
+        return Image.memory(base64Decode(widget.transaction.imagePath), width: double.infinity, height: 200, fit: BoxFit.cover);
       }
     } else {
-      return const Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.camera_alt, size: 40, color: Colors.grey),
-          Text("Tap to Take Photo", style: TextStyle(color: Colors.grey)),
-        ],
+      return const SizedBox(
+        height: 150,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.add_a_photo, size: 40, color: Colors.grey),
+            SizedBox(height: 8),
+            Text("Tap to Add Photo", style: TextStyle(color: Colors.grey)),
+          ],
+        ),
       );
     }
   }
@@ -306,7 +343,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text("Edit Entry"), backgroundColor: Colors.blue[900]),
-      body: Column( // Use Column to push button to bottom
+      body: Column(
         children: [
           Expanded(
             child: SingleChildScrollView(
@@ -392,20 +429,23 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                   ),
                   const SizedBox(height: 16),
                   InkWell(
-                    onTap: _pickImage,
+                    onTap: _pickImage, // Calls the new Bottom Sheet function
                     child: Container(
-                      height: 150, width: double.infinity,
+                      width: double.infinity,
                       decoration: BoxDecoration(color: Colors.grey[200], border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8)),
-                      child: ClipRRect(borderRadius: BorderRadius.circular(8), child: _buildPreviewImage()),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: _buildPreviewImage(),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 20), // Extra space
+                  const SizedBox(height: 20),
                 ],
               ),
             ),
           ),
 
-          // --- SAFE AREA FOR SAVE BUTTON ---
+          // --- SAVE BUTTON ---
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -424,9 +464,12 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                     try {
                       double newAmount = double.parse(amountCtrl.text);
                       String? uploadedImageString;
+
                       if (_newImageFile != null) {
-                        uploadedImageString = await Provider.of<DatabaseService>(context, listen: false).uploadImage(_newImageFile!);
+                        List<int> imageBytes = await _newImageFile!.readAsBytes();
+                        uploadedImageString = base64Encode(imageBytes);
                       }
+
                       if (context.mounted) {
                         await Provider.of<DatabaseService>(context, listen: false).updateTransaction(
                           transactionId: widget.transaction.id, retailerId: widget.transaction.retailerId,
@@ -435,11 +478,21 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                           newDetails: detailsCtrl.text, newBillNumber: billCtrl.text, newDate: selectedDate,
                           newImagePath: uploadedImageString,
                         );
+
+                        // Return the updated object so the previous screen updates instantly
                         TransactionModel updatedTransaction = TransactionModel(
-                          id: widget.transaction.id, retailerId: widget.transaction.retailerId, retailerName: widget.transaction.retailerName,
-                          amount: newAmount, isCredit: _isCredit, isCertified: widget.transaction.isCertified,
-                          details: detailsCtrl.text, billNumber: billCtrl.text, date: selectedDate,
-                          imagePath: uploadedImageString ?? widget.transaction.imagePath,
+                            id: widget.transaction.id,
+                            retailerId: widget.transaction.retailerId,
+                            retailerName: widget.transaction.retailerName,
+                            category: widget.transaction.category, // Preserve existing category
+                            amount: newAmount,
+                            isCredit: _isCredit,
+                            isCertified: widget.transaction.isCertified,
+                            details: detailsCtrl.text,
+                            billNumber: billCtrl.text,
+                            date: selectedDate,
+                            imagePath: uploadedImageString ?? widget.transaction.imagePath,
+                            providerName: widget.transaction.providerName
                         );
                         Navigator.pop(context, updatedTransaction);
                       }

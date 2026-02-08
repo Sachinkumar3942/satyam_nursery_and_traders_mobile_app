@@ -3,20 +3,22 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 class TransactionModel {
   final String id;
   final String retailerId;
-  final String retailerName; // Stored here to show in list easily
-  final String providerName; // e.g., "Satyam"
+  final String retailerName;
+  final String category;
+  final String providerName;
   final double amount;
-  final bool isCredit;       // true = You Got (Green), false = You Gave (Red)
-  final bool isCertified;    // true = Green Checkmark
-  final String details;      // e.g., "Cash", "Online"
-  final String billNumber;   // "Ref" or "Bill No"
+  final bool isCredit;
+  final bool isCertified;
+  final String details;
+  final String billNumber;
   final DateTime date;
-  final String imagePath;    // For retailer avatar (optional)
+  final String imagePath;
 
   TransactionModel({
     required this.id,
     required this.retailerId,
     required this.retailerName,
+    this.category = 'retailers',
     this.providerName = 'Satyam', // Default value
     required this.amount,
     required this.isCredit,
@@ -34,6 +36,7 @@ class TransactionModel {
       id: doc.id,
       retailerId: data['retailerId'] ?? '',
       retailerName: data['retailerName'] ?? 'Unknown',
+      category: data['category'] ?? 'retailers',
       providerName: data['providerName'] ?? 'Satyam',
       amount: (data['amount'] ?? 0).toDouble(),
       isCredit: data['isCredit'] ?? false,
@@ -50,6 +53,7 @@ class TransactionModel {
     return {
       'retailerId': retailerId,
       'retailerName': retailerName,
+      'category' : category,
       'providerName': providerName,
       'amount': amount,
       'isCredit': isCredit,
