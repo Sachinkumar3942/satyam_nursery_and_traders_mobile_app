@@ -139,6 +139,7 @@ class DatabaseService {
     DateTime? customDate,
     String? providerName,
     String? imagePath,
+    bool isCertified=false,
   }) async {
     WriteBatch batch = _db.batch();
 
@@ -156,6 +157,7 @@ class DatabaseService {
       'billNumber': billNumber,
       'date': customDate ?? FieldValue.serverTimestamp(),
       'imagePath': imagePath ?? '',
+      'isCertified': isCertified,
     });
 
     DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
