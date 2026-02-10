@@ -50,6 +50,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
     }
   }
 
+  // --- 1. THUMBNAIL WIDGET (Restricted Height) ---
   Widget _buildImageWidget(String imagePath) {
     if (imagePath.startsWith('http')) {
       return Image.network(
@@ -70,16 +71,64 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
     }
   }
 
+  // --- 2. FULL SCREEN IMAGE WIDGET (No restrictions, Contain fit) ---
+  Widget _buildFullScreenImage(String imagePath) {
+    if (imagePath.startsWith('http')) {
+      return Image.network(
+        imagePath,
+        fit: BoxFit.contain,
+        errorBuilder: (ctx, error, stack) => const Center(child: Icon(Icons.broken_image, color: Colors.grey)),
+      );
+    } else {
+      try {
+        return Image.memory(
+          base64Decode(imagePath),
+          fit: BoxFit.contain,
+          errorBuilder: (ctx, error, stack) => const Center(child: Icon(Icons.broken_image, color: Colors.grey)),
+        );
+      } catch (e) {
+        return const Center(child: Text("Error loading image", style: TextStyle(color: Colors.white)));
+      }
+    }
+  }
+
+  // --- 3. SHOW FULL IMAGE FUNCTION (New Page + Zoom + X Icon) ---
   void _showFullImage(String imagePath) {
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildImageWidget(imagePath),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Close"))
-          ],
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+          backgroundColor: Colors.white, // Dark background
+          body: Stack(
+            children: [
+              // Zoomable Image Center
+              Center(
+                child: InteractiveViewer(
+                  panEnabled: true,
+                  boundaryMargin: const EdgeInsets.all(20),
+                  minScale: 0.5,
+                  maxScale: 4.0,
+                  child: _buildFullScreenImage(imagePath),
+                ),
+              ),
+              // Close Button (Top Right)
+              Positioned(
+                top: 50,
+                right: 20,
+                child: GestureDetector(
+                  onTap: () => Navigator.pop(ctx),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: const BoxDecoration(
+                      color: Colors.black54,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.close, color: Colors.white, size: 30),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -88,7 +137,6 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context, listen: false);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     Color amountColor = _currentTransaction.isCredit ? Colors.green : Colors.red;
     String typeLabel = _currentTransaction.isCredit ? "You Received" : "You Gave";
@@ -108,6 +156,7 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
               padding: const EdgeInsets.all(16.0),
               child: Column(
                 children: [
+                  // --- DETAILS CARD ---
                   Card(
                     elevation: 4,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -141,6 +190,8 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
+
+                  // --- IMAGE PREVIEW SECTION ---
                   if (_currentTransaction.imagePath.isNotEmpty) ...[
                     const Align(
                       alignment: Alignment.centerLeft,
@@ -257,7 +308,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
   late TextEditingController detailsCtrl;
   late TextEditingController billCtrl;
   late DateTime selectedDate;
-  late bool _isCredit; // true = Received (Green), false = Gave (Red)
+  late bool _isCredit;
 
   File? _newImageFile;
   bool _isUploading = false;
@@ -272,7 +323,6 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
     _isCredit = widget.transaction.isCredit;
   }
 
-  // --- UPDATED: PICK IMAGE DIALOG (Camera or Gallery) ---
   Future<void> _pickImage() async {
     showModalBottomSheet(
       context: context,
@@ -288,9 +338,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                   final picker = ImagePicker();
                   final pickedFile = await picker.pickImage(source: ImageSource.camera, imageQuality: 50);
                   if (pickedFile != null) {
-                    setState(() {
-                      _newImageFile = File(pickedFile.path);
-                    });
+                    setState(() { _newImageFile = File(pickedFile.path); });
                   }
                 },
               ),
@@ -302,9 +350,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                   final picker = ImagePicker();
                   final pickedFile = await picker.pickImage(source: ImageSource.gallery, imageQuality: 50);
                   if (pickedFile != null) {
-                    setState(() {
-                      _newImageFile = File(pickedFile.path);
-                    });
+                    setState(() { _newImageFile = File(pickedFile.path); });
                   }
                 },
               ),
@@ -429,7 +475,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                   ),
                   const SizedBox(height: 16),
                   InkWell(
-                    onTap: _pickImage, // Calls the new Bottom Sheet function
+                    onTap: _pickImage,
                     child: Container(
                       width: double.infinity,
                       decoration: BoxDecoration(color: Colors.grey[200], border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8)),
@@ -444,8 +490,6 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
               ),
             ),
           ),
-
-          // --- SAVE BUTTON ---
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -479,12 +523,11 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                           newImagePath: uploadedImageString,
                         );
 
-                        // Return the updated object so the previous screen updates instantly
                         TransactionModel updatedTransaction = TransactionModel(
                             id: widget.transaction.id,
                             retailerId: widget.transaction.retailerId,
                             retailerName: widget.transaction.retailerName,
-                            category: widget.transaction.category, // Preserve existing category
+                            category: widget.transaction.category,
                             amount: newAmount,
                             isCredit: _isCredit,
                             isCertified: widget.transaction.isCertified,

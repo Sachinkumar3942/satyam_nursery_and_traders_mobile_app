@@ -1,8 +1,10 @@
+import 'dart:typed_data'; // Needed for Uint8List
+import 'dart:convert';    // Needed for base64Encode
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw; // Use pw for PDF widgets
+import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
@@ -23,6 +25,11 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
   final _phoneCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _paidCtrl = TextEditingController(text: "0");
+
+  // --- CHARGES & DISCOUNT ---
+  final _extraChargesCtrl = TextEditingController(text: "0");
+  final _discountCtrl = TextEditingController(text: "0");
+
   DateTime _selectedDate = DateTime.now();
 
   // Shop Details
@@ -41,30 +48,27 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
   void initState() {
     super.initState();
     _fetchShopDetails();
-    _billNoCtrl.text = "Loading..."; // Will be updated by DB
+    _billNoCtrl.text = "Loading...";
     _nameCtrl.text = widget.retailer.name;
     _phoneCtrl.text = widget.retailer.phone;
     _addressCtrl.text = widget.retailer.address;
     _addItemRow();
   }
 
-  // --- 1. FETCH SHOP PROFILE & PREVIEW NEXT BILL NUMBER ---
   Future<void> _fetchShopDetails() async {
     final db = Provider.of<DatabaseService>(context, listen: false);
     try {
       DocumentSnapshot snap = await db.getShopProfile().first;
       if (snap.exists && snap.data() != null) {
         Map<String, dynamic> data = snap.data() as Map<String, dynamic>;
-
         int lastSeq = data['lastBillNumber'] ?? 0;
-        // Calculate Next Sequence Preview
         String nextBillLabel = _formatBillNumber(lastSeq);
 
         setState(() {
           _shopName = data['ownerName'] ?? "My Shop";
           _shopAddress = data['shopAddress'] ?? "India";
           _shopPhone = data['shopPhone'] ?? "";
-          _billNoCtrl.text = nextBillLabel; // Display A - 0001 format
+          _billNoCtrl.text = nextBillLabel;
         });
       }
     } catch (e) {
@@ -75,19 +79,11 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     }
   }
 
-  // --- LOGIC: CONVERT NUMBER TO A-0001 FORMAT ---
   String _formatBillNumber(int sequence) {
-    // 0 to 9999 -> A
-    // 10000 to 19999 -> B
     int letterIndex = sequence ~/ 9999;
     int number = (sequence % 9999) + 1;
-
-    // Convert 0 -> A, 1 -> B, etc.
     String letter = String.fromCharCode(65 + letterIndex);
-
-    // Format number as 0001
     String numberStr = number.toString().padLeft(4, '0');
-
     return "$letter - $numberStr";
   }
 
@@ -110,9 +106,15 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     });
   }
 
-  double get _grandTotal => _items.fold(0, (sum, item) => sum + (item['amount'] as double));
+  double get _subTotal => _items.fold(0, (sum, item) => sum + (item['amount'] as double));
 
-  // --- 2. SAVE & GENERATE ---
+  double get _grandTotal {
+    double extra = double.tryParse(_extraChargesCtrl.text) ?? 0;
+    double disc = double.tryParse(_discountCtrl.text) ?? 0;
+    return _subTotal + extra - disc;
+  }
+
+  // --- SAVE & PRINT LOGIC ---
   Future<void> _saveAndPrint() async {
     if (_items.every((i) => i['name'].text.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Please add at least one item.")));
@@ -124,62 +126,62 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     final db = Provider.of<DatabaseService>(context, listen: false);
 
     try {
-      // A. GENERATE NEXT BILL NUMBER (Atomic Transaction)
-      // This ensures we get the real, final number (e.g. A - 0005) and increment the DB
       String finalBillNumber = await _generateNextBillNumber(db.shopId);
+      setState(() { _billNoCtrl.text = finalBillNumber; });
 
-      setState(() {
-        _billNoCtrl.text = finalBillNumber;
-      });
-
-      // B. PREPARE DATA
+      // 1. Calculate Values
+      double subTotal = _subTotal;
+      double extra = double.tryParse(_extraChargesCtrl.text) ?? 0;
+      double discount = double.tryParse(_discountCtrl.text) ?? 0;
       double total = _grandTotal;
       double paid = double.tryParse(_paidCtrl.text) ?? 0;
       double due = total - paid;
 
+      // 2. Generate PDF Document in Memory
+      final pdfDoc = await _createPdfDocument(subTotal, extra, discount, total, paid, due);
+
+      // 3. Convert PDF Page 1 to Image (Base64)
+      String? base64Image;
+      try {
+        await for (var page in Printing.raster(await pdfDoc.save(), pages: [0], dpi: 72)) {
+          final pngBytes = await page.toPng();
+          base64Image = base64Encode(pngBytes);
+          break; // Only need the first page thumbnail
+        }
+      } catch (e) {
+        print("Error generating invoice image: $e");
+      }
+
+      // 4. Prepare Description
       String itemSummary = _items
           .where((i) => i['name'].text.isNotEmpty)
           .map((i) => "${i['name'].text} x${i['qty'].text}")
           .join(", ");
 
       String fullDetails = "Bill #$finalBillNumber: $itemSummary";
+      if (extra > 0) fullDetails += " | Extra: +$extra";
+      if (discount > 0) fullDetails += " | Disc: -$discount";
 
-      // C. SAVE TO LEDGER
-      if (due > 0) {
-        // Record Due as Debit (You Gave)
-        await db.addTransaction(
-          retailerId: widget.retailer.id,
-          retailerName: _nameCtrl.text,
-          amount: due,
-          isCredit: false,
-          details: fullDetails,
-          billNumber: finalBillNumber,
-          customDate: _selectedDate,
-          isCertified: true,
-        );
-      } else if (due < 0) {
-        // Overpaid (Credit) - Rare for bills but possible
+      // 5. Save Transaction to DB
+      if (due != 0 || paid != 0) { // Save if there's any financial movement
         await db.addTransaction(
           retailerId: widget.retailer.id,
           retailerName: _nameCtrl.text,
           amount: due.abs(),
-          isCredit: true,
+          isCredit: due < 0,
           details: fullDetails,
           billNumber: finalBillNumber,
           customDate: _selectedDate,
+          imagePath: base64Image, // <--- SAVING PDF IMAGE HERE
           isCertified: true,
         );
-      } else {
-        // Fully Paid (Balance impact 0).
-        // We still save it to keep a record of the bill in the history.
-        // We save it as a "Certified" entry with 0 amount or as a pair?
-        // Actually, for simplicity in your current ledger logic, we might skip saving 0 amount entries
-        // OR save it to a separate 'bills' collection if you want history without affecting balance.
-        // For now, I will skip saving to ledger if balance is 0 to keep it clean.
       }
 
-      // D. GENERATE PDF
-      await _generatePdfInternal(total, paid, due);
+      // 6. Launch Print/Share
+      await Printing.layoutPdf(
+        onLayout: (format) => pdfDoc.save(),
+        name: 'Bill_${_billNoCtrl.text}.pdf',
+      );
 
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
@@ -188,30 +190,10 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     }
   }
 
-  // --- HELPER: TRANSACTION FOR A-0001 LOGIC ---
-  Future<String> _generateNextBillNumber(String shopId) async {
-    final docRef = FirebaseFirestore.instance.collection('shops').doc(shopId);
+  // --- PDF GENERATION HELPERS ---
 
-    return await FirebaseFirestore.instance.runTransaction((transaction) async {
-      final snapshot = await transaction.get(docRef);
-      if (!snapshot.exists) throw Exception("Shop profile not found!");
-
-      // Get strictly the integer counter
-      int currentSeq = snapshot.data()?['lastBillNumber'] ?? 0;
-
-      // Increment it
-      int nextSeq = currentSeq + 1; // Actually we use currentSeq for this bill, then increment?
-      // Usually "lastBillNumber" means the one already used. So we use currentSeq (which is the new count).
-
-      // Update DB with the new count
-      transaction.update(docRef, {'lastBillNumber': nextSeq});
-
-      // Convert integer to A-0001 format
-      return _formatBillNumber(currentSeq); // Using currentSeq (0-based) makes A-0001 start correctly
-    });
-  }
-
-  Future<void> _generatePdfInternal(double total, double paid, double due) async {
+  // Creates the PDF Object (Does not print yet)
+  Future<pw.Document> _createPdfDocument(double subTotal, double extra, double discount, double total, double paid, double due) async {
     final pdf = pw.Document();
     final font = await PdfGoogleFonts.openSansRegular();
     final boldFont = await PdfGoogleFonts.openSansBold();
@@ -226,24 +208,31 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
         theme: pw.ThemeData.withFont(base: font, bold: boldFont),
         build: (context) {
           return _isThermal
-              ? _buildThermalLayout(total, paid, due)
-              : _buildA4Layout(total, paid, due);
+              ? _buildThermalLayout(subTotal, extra, discount, total, paid, due)
+              : _buildA4Layout(subTotal, extra, discount, total, paid, due);
         },
       ),
     );
-
-    await Printing.layoutPdf(
-      onLayout: (format) => pdf.save(),
-      name: 'Bill_${_billNoCtrl.text}.pdf',
-    );
+    return pdf;
   }
 
-  // --- PDF LAYOUTS (Same as before) ---
-  pw.Widget _buildA4Layout(double total, double paid, double due) {
+  Future<String> _generateNextBillNumber(String shopId) async {
+    final docRef = FirebaseFirestore.instance.collection('shops').doc(shopId);
+    return await FirebaseFirestore.instance.runTransaction((transaction) async {
+      final snapshot = await transaction.get(docRef);
+      if (!snapshot.exists) throw Exception("Shop profile not found!");
+      int currentSeq = snapshot.data()?['lastBillNumber'] ?? 0;
+      int nextSeq = currentSeq + 1;
+      transaction.update(docRef, {'lastBillNumber': nextSeq});
+      return _formatBillNumber(currentSeq);
+    });
+  }
+
+  // --- A4 LAYOUT ---
+  pw.Widget _buildA4Layout(double subTotal, double extra, double discount, double total, double paid, double due) {
     return pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          // Header
           pw.Container(
               padding: const pw.EdgeInsets.only(bottom: 20),
               decoration: const pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: PdfColors.grey400, width: 1))),
@@ -271,13 +260,12 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
               )
           ),
           pw.SizedBox(height: 20),
-          // Customer
           pw.Text("BILL TO:", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey600, fontWeight: pw.FontWeight.bold)),
           pw.Text(_nameCtrl.text, style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
           pw.Text(_addressCtrl.text, style: const pw.TextStyle(fontSize: 10)),
           if (_phoneCtrl.text.isNotEmpty) pw.Text("Mob: ${_phoneCtrl.text}", style: const pw.TextStyle(fontSize: 10)),
           pw.SizedBox(height: 20),
-          // Table
+
           pw.Table(
               border: const pw.TableBorder(bottom: pw.BorderSide(color: PdfColors.grey300), horizontalInside: pw.BorderSide(color: PdfColors.grey200)),
               columnWidths: {0: const pw.FlexColumnWidth(1), 1: const pw.FlexColumnWidth(4), 4: const pw.FlexColumnWidth(2)},
@@ -302,7 +290,7 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
               ]
           ),
           pw.Spacer(),
-          // Footer
+
           pw.Row(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
@@ -317,7 +305,9 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
                 pw.Expanded(
                     flex: 1,
                     child: pw.Column(children: [
-                      _summaryRow("Sub Total", total),
+                      _summaryRow("Sub Total", subTotal),
+                      if(extra > 0) _summaryRow("Add. Charges", extra),
+                      if(discount > 0) _summaryRow("Discount", -discount, color: PdfColors.red),
                       pw.Divider(),
                       _summaryRow("Grand Total", total, isBold: true, fontSize: 14),
                       _summaryRow("Paid", paid),
@@ -333,7 +323,8 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     );
   }
 
-  pw.Widget _buildThermalLayout(double total, double paid, double due) {
+  // --- THERMAL LAYOUT ---
+  pw.Widget _buildThermalLayout(double subTotal, double extra, double discount, double total, double paid, double due) {
     return pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
@@ -361,6 +352,10 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
             }).toList()
           ]),
           pw.Divider(thickness: 0.5),
+          _summaryRow("Sub Total", subTotal, fontSize: 8),
+          if(extra > 0) _summaryRow("Charges", extra, fontSize: 8),
+          if(discount > 0) _summaryRow("Discount", -discount, fontSize: 8),
+          pw.SizedBox(height: 2),
           _summaryRow("Total", total, fontSize: 10, isBold: true),
           if(paid > 0) _summaryRow("Paid", paid, fontSize: 8),
           if(due > 0) _summaryRow("Due", due, fontSize: 10, isBold: true),
@@ -387,173 +382,22 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
     );
   }
 
-  // ==============================================================================
-  // UI BUILD
-  // ==============================================================================
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        title: const Text("Bill Generator", style: TextStyle(color: Colors.white)),
-        backgroundColor: Colors.blue[900],
-        iconTheme: const IconThemeData(color: Colors.white),
-        actions: [
-          Row(
-            children: [
-              Text(_isThermal ? "POS (50mm)" : "A4 Print", style: const TextStyle(color: Colors.white, fontSize: 12)),
-              Switch(
-                value: _isThermal,
-                activeTrackColor: Colors.blue[200],
-                activeColor: Colors.white,
-                onChanged: (val) => setState(() => _isThermal = val),
-              ),
-            ],
-          )
-        ],
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // CUSTOMER DETAILS (Fixed Overflow)
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text("Invoice Details", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue[900])),
-                    const SizedBox(height: 10),
-
-                    // FIXED ROW OVERFLOW HERE
-                    Row(
-                        children: [
-                          // Expanded prevents overflow by sharing space
-                          Expanded(
-                              flex: 1,
-                              child: _buildTxt(_billNoCtrl, "Inv No", readOnly: true)
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                              flex: 2,
-                              child: _buildTxt(_nameCtrl, "Customer Name")
-                          ),
-                        ]
-                    ),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(flex: 1, child: _buildTxt(_phoneCtrl, "Phone", icon: Icons.phone)),
-                      const SizedBox(width: 10),
-                      Expanded(flex:1, child: _datePicker())
-                    ]),
-                    const SizedBox(height: 10),
-                    _buildTxt(_addressCtrl, "Address", icon: Icons.location_on),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 15),
-
-            // ITEMS LIST
-            Card(
-              elevation: 2,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                      Text("Items List", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue[900])),
-                      TextButton.icon(
-                        onPressed: _addItemRow,
-                        icon: const Icon(Icons.add_circle, size: 16),
-                        label: const Text("Add Row"),
-                      )
-                    ]),
-                    const Divider(),
-                    ..._items.asMap().entries.map((entry) {
-                      int idx = entry.key;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8.0),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(flex: 3, child: _buildTxt(entry.value['name'], "Item")),
-                            const SizedBox(width: 5),
-                            Expanded(flex: 2, child: _buildTxt(entry.value['qty'], "Qty", isNum: true, onChanged: (v) => _calculateRowTotal(idx))),
-                            const SizedBox(width: 5),
-                            Expanded(flex: 2, child: _buildTxt(entry.value['rate'], "Rate", isNum: true, onChanged: (v) => _calculateRowTotal(idx))),
-                            const SizedBox(width: 5),
-                            Padding(padding: const EdgeInsets.only(top: 15), child: Text(entry.value['amount'].toStringAsFixed(0), style: const TextStyle(fontWeight: FontWeight.bold))),
-                            InkWell(onTap: () => setState(() => _items.removeAt(idx)), child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.close, color: Colors.red, size: 18))),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 15),
-
-            // TOTALS
-            Card(
-              color: Colors.blue[50],
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    _buildSummaryRowUI("Grand Total", _grandTotal, isBold: true),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        const Expanded(child: Text("Amount Paid:", style: TextStyle(fontWeight: FontWeight.w500))),
-                        SizedBox(
-                            width: 100,
-                            height: 40,
-                            child: TextField(
-                                controller: _paidCtrl,
-                                keyboardType: TextInputType.number,
-                                textAlign: TextAlign.right,
-                                decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 10), border: OutlineInputBorder(), filled: true, fillColor: Colors.white),
-                                onChanged: (v)=>setState((){})
-                            )
-                        )
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    _buildSummaryRowUI("Balance Due", _grandTotal - (double.tryParse(_paidCtrl.text) ?? 0), isBold: true, color: Colors.red),
-                    const Divider(height: 30),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900], padding: const EdgeInsets.symmetric(vertical: 16)),
-                        onPressed: _isSaving ? null : _saveAndPrint,
-                        icon: _isSaving ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.print, color: Colors.white),
-                        label: Text(_isSaving ? " SAVING..." : "SAVE & PRINT", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                      ),
-                    )
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 30),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildSummaryRowUI(String label, double val, {bool isBold = false, Color color = Colors.black}) {
     return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
       Text(label, style: TextStyle(fontSize: 16, fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
       Text("₹ ${val.toStringAsFixed(0)}", style: TextStyle(fontSize: 16, fontWeight: isBold ? FontWeight.bold : FontWeight.normal, color: color)),
     ]);
+  }
+
+  Widget _buildSmallInput(TextEditingController c) {
+    return TextField(
+        controller: c,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.right,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+        decoration: const InputDecoration(contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 0), border: OutlineInputBorder(), filled: true, fillColor: Colors.white),
+        onChanged: (v)=>setState((){})
+    );
   }
 
   Widget _buildTxt(TextEditingController c, String hint, {bool isNum = false, Function(String)? onChanged, IconData? icon, bool readOnly = false}) {
@@ -589,6 +433,159 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
           children: [
             Expanded(flex:10,child:Text(DateFormat('dd/MM/yyyy').format(_selectedDate), style: const TextStyle(fontSize: 14))),
             Expanded(flex: 1, child: Icon(Icons.calendar_today, size: 16, color: Colors.grey),)
+          ],
+        ),
+      ),
+    );
+  }
+
+  // UI Build Method
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.grey[50],
+      appBar: AppBar(
+        title: const Text("Bill Generator", style: TextStyle(color: Colors.white)),
+        backgroundColor: Colors.blue[900],
+        iconTheme: const IconThemeData(color: Colors.white),
+        actions: [
+          Row(
+            children: [
+              Text(_isThermal ? "POS (50mm)" : "A4 Print", style: const TextStyle(color: Colors.white, fontSize: 12)),
+              Switch(
+                value: _isThermal,
+                activeTrackColor: Colors.blue[200],
+                activeColor: Colors.white,
+                onChanged: (val) => setState(() => _isThermal = val),
+              ),
+            ],
+          )
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          children: [
+            // ... Customer Card (Same as before)
+            Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("Invoice Details", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue[900])),
+                    const SizedBox(height: 10),
+                    Row(
+                        children: [
+                          Expanded(flex: 1, child: _buildTxt(_billNoCtrl, "Inv No", readOnly: true)),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 2, child: _buildTxt(_nameCtrl, "Customer Name")),
+                        ]
+                    ),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(flex: 1, child: _buildTxt(_phoneCtrl, "Phone", icon: Icons.phone)),
+                      const SizedBox(width: 10),
+                      Expanded(flex:1, child: _datePicker())
+                    ]),
+                    const SizedBox(height: 10),
+                    _buildTxt(_addressCtrl, "Address", icon: Icons.location_on),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 15),
+
+            // ... Items List Card (Same as before)
+            Card(
+              elevation: 2,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Text("Items List", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue[900])),
+                      TextButton.icon(onPressed: _addItemRow, icon: const Icon(Icons.add_circle, size: 16), label: const Text("Add Row"))
+                    ]),
+                    const Divider(),
+                    ..._items.asMap().entries.map((entry) {
+                      int idx = entry.key;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8.0),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 3, child: _buildTxt(entry.value['name'], "Item")),
+                            const SizedBox(width: 5),
+                            Expanded(flex: 2, child: _buildTxt(entry.value['qty'], "Qty", isNum: true, onChanged: (v) => _calculateRowTotal(idx))),
+                            const SizedBox(width: 5),
+                            Expanded(flex: 2, child: _buildTxt(entry.value['rate'], "Rate", isNum: true, onChanged: (v) => _calculateRowTotal(idx))),
+                            const SizedBox(width: 5),
+                            Padding(padding: const EdgeInsets.only(top: 15), child: Text(entry.value['amount'].toStringAsFixed(0), style: const TextStyle(fontWeight: FontWeight.bold))),
+                            InkWell(onTap: () => setState(() => _items.removeAt(idx)), child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.close, color: Colors.red, size: 18))),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 15),
+
+            // TOTALS & SAVING
+            Card(
+              color: Colors.blue[50],
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    _buildSummaryRowUI("Sub Total", _subTotal),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Expanded(child: Text("Add Charges (+):", style: TextStyle(fontSize: 14))),
+                        SizedBox(width: 80, child: _buildSmallInput(_extraChargesCtrl)),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Expanded(child: Text("Discount (-):", style: TextStyle(fontSize: 14))),
+                        SizedBox(width: 80, child: _buildSmallInput(_discountCtrl)),
+                      ],
+                    ),
+                    const Divider(),
+                    _buildSummaryRowUI("Grand Total", _grandTotal, isBold: true),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Expanded(child: Text("Amount Paid:", style: TextStyle(fontWeight: FontWeight.w500))),
+                        SizedBox(width: 100, child: _buildSmallInput(_paidCtrl)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildSummaryRowUI("Balance Due", _grandTotal - (double.tryParse(_paidCtrl.text) ?? 0), isBold: true, color: Colors.red),
+                    const Divider(height: 30),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[900], padding: const EdgeInsets.symmetric(vertical: 16)),
+                        onPressed: _isSaving ? null : _saveAndPrint,
+                        icon: _isSaving ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.print, color: Colors.white),
+                        label: Text(_isSaving ? " SAVING..." : "SAVE & PRINT", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                      ),
+                    )
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 30),
           ],
         ),
       ),
