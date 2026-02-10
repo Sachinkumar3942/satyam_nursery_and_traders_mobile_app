@@ -9,7 +9,7 @@ import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/customer_profile_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/entry_detail_screen.dart';
 import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; // Import AppModeProvider
-
+import 'dart:async';
 // --- NEW IMPORTS FOR BILL/CHALAN ---
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/bill_generator_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/chalan_generator_screen.dart';
@@ -749,153 +749,144 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final amountCtrl = TextEditingController();
     final detailsCtrl = TextEditingController();
     final billCtrl = TextEditingController();
-
     DateTime selectedDate = DateTime.now();
     File? selectedImage;
-    // --- HELPER TO PICK IMAGE FROM GALLERY OR CAMERA ---
+
+    // 1. STATE VARIABLES FOR COOLDOWN
+    bool isProcessing = false;
+    int cooldownSeconds = 0;
+    Timer? _cooldownTimer;
+
     Future<void> pickImage(ImageSource source, StateSetter setStateDialog) async {
       final ImagePicker picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: source, imageQuality: 50);
-      if (image != null) {
-        setStateDialog(() {
-          selectedImage = File(image.path);
-        });
-      }
+      if (image != null) setStateDialog(() => selectedImage = File(image.path));
     }
 
     showDialog(
       context: context,
+      barrierDismissible: false, // Prevent accidental closing while saving
       builder: (ctx) => StatefulBuilder(
           builder: (context, setStateDialog) {
+
+            // Function to start the 30-second countdown
+            void startCooldown() {
+              setStateDialog(() {
+                isProcessing = true;
+                cooldownSeconds = 10; // Set wait time
+              });
+
+              _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+                if (!context.mounted) {
+                  timer.cancel(); // Stop if dialog closes
+                  return;
+                }
+
+                setStateDialog(() {
+                  if (cooldownSeconds > 0) {
+                    cooldownSeconds--;
+                  } else {
+                    isProcessing = false; // Re-enable after 30s
+                    timer.cancel();
+                  }
+                });
+              });
+            }
+
             return AlertDialog(
-              title: Text(isCredit ? "You Received Payment" : "You Gave Items"),
+              title: Text(isCredit ? "Received Payment" : "Gave Goods/Credit"),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     TextField(controller: amountCtrl, keyboardType: TextInputType.number, autofocus: true, decoration: const InputDecoration(labelText: "Amount (₹)")),
                     const SizedBox(height: 10),
-                    TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: "Details")),
+                    TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: "Details"), maxLines: null, keyboardType: TextInputType.multiline,),
                     const SizedBox(height: 10),
                     TextField(controller: billCtrl, decoration: const InputDecoration(labelText: "Bill No.")),
 
                     const SizedBox(height: 20),
-
-                    // DATE PICKER
-                    Row(
-                      children: [
-                        const Icon(Icons.calendar_today, color: Colors.grey, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                              "Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}",
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                              overflow: TextOverflow.ellipsis
-                          ),
-                        ),
-                        TextButton(
+                    // Date Picker Row
+                    Row(children: [
+                      const Icon(Icons.calendar_today, color: Colors.grey),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text("Date: ${DateFormat('dd MMM').format(selectedDate)}")),
+                      TextButton(
                           onPressed: () async {
-                            DateTime? picked = await showDatePicker(
-                              context: context,
-                              initialDate: selectedDate,
-                              firstDate: DateTime(2000),
-                              lastDate: DateTime(2100),
-                            );
-                            if (picked != null) {
-                              setStateDialog(() => selectedDate = picked);
-                            }
+                            DateTime? p = await showDatePicker(context: context, initialDate: selectedDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                            if(p!=null) setStateDialog(()=>selectedDate=p);
                           },
-                          child: const Text("CHANGE"),
-                        ),
-                      ],
-                    ),
+                          child: const Text("CHANGE")
+                      )
+                    ]),
 
-                    const SizedBox(height: 10),
                     const Divider(),
-
-                    // --- IMAGE PICKER UI (FIXED OVERFLOW) ---
-                    Row(
-                      children: [
-                        const Icon(Icons.attachment, color: Colors.grey),
-                        const SizedBox(width: 10),
-                        const Expanded(child: Text("Attach Bill / Photo", overflow: TextOverflow.ellipsis)),
-
-                        IconButton(
-                          icon: const Icon(Icons.camera_alt, color: Colors.blue),
-                          onPressed: () => pickImage(ImageSource.camera, setStateDialog),
-                        ),
-                        // --- GALLERY BUTTON ADDED HERE ---
-                        IconButton(
-                          icon: const Icon(Icons.photo, color: Colors.purple),
-                          onPressed: () => pickImage(ImageSource.gallery, setStateDialog),
-                        ),
-                      ],
-                    ),
-
-                    // --- IMAGE PREVIEW ---
-                    if (selectedImage != null)
-                      Stack(
-                        children: [
-                          Container(
-                            margin: const EdgeInsets.only(top: 10),
-                            height: 150,
-                            width: double.infinity,
-                            decoration: BoxDecoration(
-                              border: Border.all(color: Colors.grey),
-                              borderRadius: BorderRadius.circular(8),
-                              image: DecorationImage(
-                                image: FileImage(selectedImage!),
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 5, right: 5,
-                            child: InkWell(
-                              onTap: () => setStateDialog(() => selectedImage = null),
-                              child: const CircleAvatar(
-                                radius: 12,
-                                backgroundColor: Colors.red,
-                                child: Icon(Icons.close, size: 16, color: Colors.white),
-                              ),
-                            ),
-                          )
-                        ],
-                      ),
+                    // Image Picker Row
+                    Row(children: [
+                      const Icon(Icons.attachment), const SizedBox(width: 10), const Expanded(child: Text("Photo")),
+                      IconButton(icon: const Icon(Icons.camera_alt), onPressed: () => pickImage(ImageSource.camera, setStateDialog)),
+                      IconButton(icon: const Icon(Icons.photo), onPressed: () => pickImage(ImageSource.gallery, setStateDialog))
+                    ]),
+                    if(selectedImage!=null) Container(height: 100, decoration: BoxDecoration(image: DecorationImage(image: FileImage(selectedImage!), fit: BoxFit.cover))),
                   ],
                 ),
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Cancel")),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
-                  onPressed: () async {
-                    if (amountCtrl.text.isNotEmpty) {
-                      String? base64Image;
-                      if (selectedImage != null) {
-                        List<int> imageBytes = await selectedImage!.readAsBytes();
-                        base64Image = base64Encode(imageBytes);
-                      }
+                // Disable Cancel button while processing
+                TextButton(
+                    onPressed: isProcessing ? null : () => Navigator.pop(ctx),
+                    child: const Text("Cancel")
+                ),
 
-                      await db.addTransaction(
-                        retailerId: widget.retailer.id,
-                        retailerName: widget.retailer.name,
-                        amount: double.parse(amountCtrl.text),
-                        isCredit: isCredit,
-                        details: detailsCtrl.text,
-                        billNumber: billCtrl.text,
-                        customDate: selectedDate,
-                        imagePath: base64Image,
-                      );
-                      Navigator.pop(ctx);
-                    }
-                  },
-                  child: const Text("Save", style: TextStyle(color: Colors.white)),
+                // SAVE BUTTON
+                ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
+                    // 2. DISABLE BUTTON IF PROCESSING
+                    onPressed: isProcessing ? null : () async {
+                      if(amountCtrl.text.isNotEmpty) {
+
+                        // 3. START 30s TIMER IMMEDIATELY
+                        startCooldown();
+
+                        try {
+                          String? base64Image;
+                          if(selectedImage!=null) {
+                            List<int> bytes = await selectedImage!.readAsBytes();
+                            base64Image = base64Encode(bytes);
+                          }
+
+                          await db.addTransaction(
+                              retailerId: widget.retailer.id,
+                              retailerName: widget.retailer.name,
+                              amount: double.parse(amountCtrl.text),
+                              isCredit: isCredit,
+                              details: detailsCtrl.text,
+                              billNumber: billCtrl.text,
+                              customDate: selectedDate,
+                              imagePath: base64Image
+                          );
+
+                          // Close on success (Timer is cancelled automatically by mounted check)
+                          if(mounted) Navigator.pop(ctx);
+
+                        } catch(e) {
+                          // Note: If error occurs, button REMAINS DISABLED until timer finishes
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
+                        }
+                      }
+                    },
+                    // 4. SHOW COUNTDOWN OR TEXT
+                    child: isProcessing
+                        ? Text("Wait ${cooldownSeconds}s", style: const TextStyle(color: Colors.white))
+                        : const Text("Save", style: TextStyle(color: Colors.white))
                 )
               ],
             );
           }
       ),
-    );
+    ).then((_) {
+      // Cleanup timer when dialog closes externally
+      _cooldownTimer?.cancel();
+    });
   }
 }
