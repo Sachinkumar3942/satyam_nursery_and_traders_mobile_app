@@ -7,8 +7,12 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
+import 'package:satyam_nursery_and_traders/screens/retailers/widgets/item_search_screen.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
+import 'dart:async'; // Required for StreamSubscription
+import 'package:satyam_nursery_and_traders/models/item_model.dart'; // Import your ItemModel
+
 
 class BillGeneratorScreen extends StatefulWidget {
   final RetailerModel retailer;
@@ -29,6 +33,8 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
   // --- CHARGES & DISCOUNT ---
   final _extraChargesCtrl = TextEditingController(text: "0");
   final _discountCtrl = TextEditingController(text: "0");
+  List<ItemModel> _availableItems = []; // Stores items fetched from DB
+  StreamSubscription? _itemsSub;        // Listens to changes in DB
 
   DateTime _selectedDate = DateTime.now();
 
@@ -48,11 +54,33 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
   void initState() {
     super.initState();
     _fetchShopDetails();
+    _fetchInventory();
     _billNoCtrl.text = "Loading...";
     _nameCtrl.text = widget.retailer.name;
     _phoneCtrl.text = widget.retailer.phone;
     _addressCtrl.text = widget.retailer.address;
     _addItemRow();
+  }
+
+  @override
+  void dispose() {
+    _itemsSub?.cancel();
+    // Dispose focus nodes for all rows
+    for (var item in _items) {
+      item['name'].dispose();
+      item['qty'].dispose();
+      item['rate'].dispose();
+      if (item['focusNode'] != null) item['focusNode'].dispose();
+    }
+    super.dispose();
+  }
+
+  // --- ADD THIS FUNCTION (To fetch data) ---
+  void _fetchInventory() {
+    final db = Provider.of<DatabaseService>(context, listen: false);
+    _itemsSub = db.getItems().listen((items) {
+      if (mounted) setState(() => _availableItems = items);
+    });
   }
 
   Future<void> _fetchShopDetails() async {
@@ -94,6 +122,7 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
         'qty': TextEditingController(text: "1"),
         'rate': TextEditingController(text: "0"),
         'amount': 0.0,
+        'focusNode': FocusNode(),
       });
     });
   }
@@ -136,7 +165,30 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
       double total = _grandTotal;
       double paid = double.tryParse(_paidCtrl.text) ?? 0;
       double due = total - paid;
+      for (var item in _items) {
+        if (item['name'].text.isNotEmpty) {
+          String itemName = item['name'].text.trim();
 
+          // Check if this item exists in our loaded inventory
+          bool itemExistsInDB = _availableItems.any((dbItem) => dbItem.name.toLowerCase() == itemName.toLowerCase());
+
+          // If it doesn't exist, create it in the background!
+          if (!itemExistsInDB) {
+            double savedRate = double.tryParse(item['rate'].text) ?? 0.0;
+            try {
+              await db.addItem(
+                name: itemName,
+                salesPrice: savedRate,
+                purchasePrice: savedRate, // Defaults to same as sales for now
+                stock: 0,
+                unit: 'PCS', // Default unit
+              );
+            } catch (e) {
+              print("Failed saving new item background: $e");
+            }
+          }
+        }
+      }
       // 2. Generate PDF Document in Memory
       final pdfDoc = await _createPdfDocument(subTotal, extra, discount, total, paid, due);
 
@@ -187,6 +239,25 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
     } finally {
       if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _openItemSearchPage(int rowIndex) async {
+    // Navigate to the new page and wait for the result
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ItemSearchScreen(availableItems: _availableItems),
+      ),
+    );
+
+    // If the user selected an item (didn't just press the back button)
+    if (result != null) {
+      setState(() {
+        _items[rowIndex]['name'].text = result['name'];
+        _items[rowIndex]['rate'].text = result['rate'].toStringAsFixed(0);
+        _calculateRowTotal(rowIndex);
+      });
     }
   }
 
@@ -518,7 +589,23 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(flex: 3, child: _buildTxt(entry.value['name'], "Item")),
+                            Expanded(
+                              flex: 3,
+                              child: TextField(
+                                controller: entry.value['name'],
+                                readOnly: true, // Prevents typing directly, opens full page instead
+                                onTap: () => _openItemSearchPage(idx), // <--- UPDATED THIS LINE
+                                style: const TextStyle(fontSize: 13),
+                                decoration: InputDecoration(
+                                  labelText: "Item",
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.all(12),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
+                                  fillColor: Colors.white, filled: true,
+                                  suffixIcon: const Icon(Icons.search, size: 20, color: Colors.blue),
+                                ),
+                              ),
+                            ),
                             const SizedBox(width: 5),
                             Expanded(flex: 2, child: _buildTxt(entry.value['qty'], "Qty", isNum: true, onChanged: (v) => _calculateRowTotal(idx))),
                             const SizedBox(width: 5),

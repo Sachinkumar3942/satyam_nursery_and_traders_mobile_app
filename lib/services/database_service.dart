@@ -5,6 +5,8 @@ import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 
+import '../models/item_model.dart';
+
 class DatabaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final String shopId;
@@ -157,7 +159,6 @@ class DatabaseService {
       'billNumber': billNumber,
       'date': customDate ?? FieldValue.serverTimestamp(),
       'imagePath': imagePath ?? '',
-      'isCertified': isCertified,
     });
 
     DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
@@ -211,6 +212,43 @@ class DatabaseService {
     }
 
     await batch.commit();
+  }
+
+  Stream<List<ItemModel>> getItems() {
+    return _db
+        .collection('shops')
+        .doc(shopId)
+        .collection('items')
+        .orderBy('name')
+        .snapshots()
+        .map((snapshot) => snapshot.docs
+        .map((doc) => ItemModel.fromDocument(doc))
+        .toList());
+  }
+
+  Future<void> addItem({
+    required String name,
+    required double salesPrice,
+    required double purchasePrice,
+    required double stock,
+    required String unit,
+  }) async {
+    await _db.collection('shops').doc(shopId).collection('items').add({
+      'name': name,
+      'salesPrice': salesPrice,
+      'purchasePrice': purchasePrice,
+      'stockQuantity': stock,
+      'unit': unit,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> updateItem(String id, Map<String, dynamic> data) async {
+    await _db.collection('shops').doc(shopId).collection('items').doc(id).update(data);
+  }
+
+  Future<void> deleteItem(String id) async {
+    await _db.collection('shops').doc(shopId).collection('items').doc(id).delete();
   }
 
   Future<void> deleteTransaction(String transactionId, String retailerId, double amount, bool isCredit, bool isCertified) async {

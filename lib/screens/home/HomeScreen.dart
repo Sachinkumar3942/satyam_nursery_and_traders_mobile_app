@@ -6,6 +6,7 @@ import 'package:satyam_nursery_and_traders/main.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
+import 'package:satyam_nursery_and_traders/screens/items/items_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/services/bulk_upload_service.dart';
@@ -104,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<Widget> pages = [
       _buildHomeBody(context),
       const CollectionScreen(),
+      const ItemsScreen(),
       const RetailerScreen(),
     ];
 
@@ -291,6 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
         items: [
           const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: "Dashboard"),
           const BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_rounded), label: "Collections"),
+          const BottomNavigationBarItem(icon: Icon(Icons.inventory), label: "Items"),
           BottomNavigationBarItem(icon: const Icon(Icons.people_alt_rounded), label: "${appMode.entityName}s"),
         ],
       ),
