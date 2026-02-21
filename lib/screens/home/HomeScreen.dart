@@ -18,6 +18,7 @@ import 'package:satyam_nursery_and_traders/screens/notifications/NotificationScr
 import 'package:satyam_nursery_and_traders/screens/profile/ShopProfileScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/chatbot/ChatbotScreen.dart';
 import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart';
+import 'package:satyam_nursery_and_traders/providers/sos_provider.dart'; // <--- IMPORT SOS PROVIDER
 import 'package:intl/intl.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -32,6 +33,10 @@ class _HomeScreenState extends State<HomeScreen> {
   int bannerIndex = 0;
   final NumberFormat _currencyFormat = NumberFormat('#,##,###');
 
+  // --- SOS SECRET TAP VARIABLES ---
+  int _tapCount = 0;
+  DateTime? _lastTapTime;
+
   final List<String> banners = [
     'assets/images/acc.png',
     'assets/images/ultratech.png',
@@ -44,6 +49,37 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<DatabaseService>(context, listen: false).checkInactiveRetailers();
     });
+  }
+
+  // --- SOS TOGGLE LOGIC ---
+  void _handleSecretTap() {
+    final now = DateTime.now();
+    // If the gap between taps is more than 500 milliseconds, reset the counter
+    if (_lastTapTime == null || now.difference(_lastTapTime!).inMilliseconds > 500) {
+      _tapCount = 1;
+    } else {
+      _tapCount++;
+    }
+    _lastTapTime = now;
+
+    // Trigger SOS Mode on 5 continuous taps
+    if (_tapCount >= 5) {
+      _tapCount = 0; // Reset counter
+      final sosProvider = Provider.of<SosProvider>(context, listen: false);
+      sosProvider.toggleSosMode(); // Switch mode
+
+      // Show invisible/discreet feedback
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            sosProvider.isSosMode ? "Privacy Mode Enabled" : "Normal Mode Restored",
+            style: const TextStyle(color: Colors.white),
+          ),
+          backgroundColor: sosProvider.isSosMode ? Colors.red : Colors.green,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   void _onItemTapped(int index) {
@@ -111,11 +147,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
     bool isDark = Theme.of(context).brightness == Brightness.dark;
 
+    // Check SOS status to optionally change app bar color or style as a personal reminder
+    bool isSos = Provider.of<SosProvider>(context).isSosMode;
+
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
 
       appBar: AppBar(
-        backgroundColor: Theme.of(context).appBarTheme.backgroundColor,
+        // Optional: Change AppBar color slightly when in SOS mode so YOU know it's on
+        backgroundColor: isSos ? Colors.red[900] : Theme.of(context).appBarTheme.backgroundColor,
         elevation: 0,
         leading: Padding(
           padding: const EdgeInsets.all(8.0),
@@ -128,28 +168,31 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-        title: StreamBuilder<DocumentSnapshot>(
-          stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
-          builder: (context, snapshot) {
-            String displayName = "Ledgorax";
-            if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
-              final data = snapshot.data!.data() as Map<String, dynamic>;
-              if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) {
-                displayName = data['ownerName'];
+        // --- WRAPPED TITLE WITH GESTURE DETECTOR FOR 5 TAPS ---
+        title: GestureDetector(
+          onTap: _handleSecretTap,
+          behavior: HitTestBehavior.opaque, // Ensures the entire area is tappable
+          child: StreamBuilder<DocumentSnapshot>(
+            stream: Provider.of<DatabaseService>(context, listen: false).getShopProfile(),
+            builder: (context, snapshot) {
+              String displayName = "Ledgorax";
+              if (snapshot.hasData && snapshot.data!.exists && snapshot.data!.data() != null) {
+                final data = snapshot.data!.data() as Map<String, dynamic>;
+                if (data['ownerName'] != null && data['ownerName'].toString().trim().isNotEmpty) {
+                  displayName = data['ownerName'];
+                }
               }
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(displayName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
-                Text(appMode.isWholesale ? "Wholesale Mode" : "Retail Mode", style: const TextStyle(fontSize: 10, color: Colors.white70))
-              ],
-            );
-          },
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(displayName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                  Text(appMode.isWholesale ? "Wholesale Mode" : "Retail Mode", style: const TextStyle(fontSize: 10, color: Colors.white70))
+                ],
+              );
+            },
+          ),
         ),
         actions: [
-          // Wrench Removed from here
-
           IconButton(
             onPressed: () {
               MyApp.themeNotifier.value = MyApp.themeNotifier.value == ThemeMode.light
@@ -203,7 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     if (data['shopPhone'] != null && data['shopPhone'].toString().trim().isNotEmpty) shopPhone = data['shopPhone'];
                   }
                   return DrawerHeader(
-                    decoration: BoxDecoration(color: isDark ? Colors.grey[900] : Colors.blue[900]),
+                    decoration: BoxDecoration(color: isDark ? Colors.grey[900] : (isSos ? Colors.red[900] : Colors.blue[900])),
                     padding: const EdgeInsets.all(20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -260,12 +303,12 @@ class _HomeScreenState extends State<HomeScreen> {
             ListTile(leading: const Icon(Icons.person), title: const Text("My Profile"), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (context) => const ShopProfileScreen())); }),
             ListTile(leading: const Icon(Icons.upload_file), title: const Text("Import CSV/PDF"), onTap: _handleImport),
 
-            // --- FIX DATA BUTTON (Added here) ---
+            // Migration
             ListTile(
               leading: const Icon(Icons.build, color: Colors.orange),
               title: const Text("Fix Old Data (Migration)", style: TextStyle(color: Colors.orange)),
               onTap: () async {
-                Navigator.pop(context); // Close Drawer
+                Navigator.pop(context);
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Fixing old data... please wait")));
                 await Provider.of<DatabaseService>(context, listen: false).runMigration();
                 if (context.mounted) {
@@ -285,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
-        selectedItemColor: Theme.of(context).bottomNavigationBarTheme.selectedItemColor,
+        selectedItemColor: isSos ? Colors.red : Theme.of(context).bottomNavigationBarTheme.selectedItemColor,
         unselectedItemColor: Colors.grey,
         backgroundColor: Theme.of(context).bottomNavigationBarTheme.backgroundColor,
         type: BottomNavigationBarType.fixed,
@@ -304,6 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final dbService = Provider.of<DatabaseService>(context);
     final appMode = Provider.of<AppModeProvider>(context);
     bool isDark = Theme.of(context).brightness == Brightness.dark;
+    bool isSos = Provider.of<SosProvider>(context).isSosMode;
 
     return SingleChildScrollView(
       child: Column(
@@ -333,7 +377,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
                       return Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: Theme.of(context).appBarTheme.backgroundColor, borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(24), bottomRight: Radius.circular(24))),
+                        decoration: BoxDecoration(
+                            color: isSos ? Colors.red[900] : Theme.of(context).appBarTheme.backgroundColor,
+                            borderRadius: const BorderRadius.only(bottomLeft: Radius.circular(24), bottomRight: Radius.circular(24))
+                        ),
                         child: Row(
                           children: [
                             Expanded(child: _buildSummaryCard("Today's Collection", "₹ ${_currencyFormat.format(todaysCollection)}", Icons.check_circle, Colors.green)),
@@ -357,7 +404,7 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _buildQuickAction(Icons.person_add, "Add ${appMode.entityName}", Colors.purple, () => setState(() => _selectedIndex = 2)),
+                _buildQuickAction(Icons.person_add, "Add ${appMode.entityName}", Colors.purple, () => setState(() => _selectedIndex = 3)), // Fixed index to Retailers tab
                 _buildQuickAction(Icons.schedule_send, "Schedule", Colors.blue, () => setState(() => _selectedIndex = 1)),
                 _buildQuickAction(Icons.chat_bubble, "Help", Colors.blueGrey, _openChatbot),
               ],
@@ -365,7 +412,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
 
           const Divider(),
-          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 20), title: Text("My ${appMode.entityName}s", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: isDark ? Colors.white : Colors.black87)), trailing: TextButton(onPressed: () => setState(() => _selectedIndex = 2), child: const Text("View All"))),
+          ListTile(contentPadding: const EdgeInsets.symmetric(horizontal: 20), title: Text("My ${appMode.entityName}s", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: isDark ? Colors.white : Colors.black87)), trailing: TextButton(onPressed: () => setState(() => _selectedIndex = 3), child: const Text("View All"))),
 
           SizedBox(
             height: 110,

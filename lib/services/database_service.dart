@@ -11,16 +11,41 @@ class DatabaseService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final String shopId;
   final String collectionPath; // 'retailers' or 'customers'
+  final bool isSosMode;
 
   DatabaseService({
     required this.shopId,
     required this.collectionPath,
+    this.isSosMode=false,
   });
+
+  List<RetailerModel> _getFakeRetailers() {
+    return [
+      RetailerModel(id: 'sos_1', name: 'Rahul Traders', phone: '9876543210', address: 'Main Bazar', balance: 2500, gstin: '', imagePath: '', lastTransactionDate: DateTime.now(), createdAt: DateTime.now()),
+      RetailerModel(id: 'sos_2', name: 'Amit Store', phone: '9988776655', address: 'Station Road', balance: -1500, gstin: '', imagePath: '', lastTransactionDate: DateTime.now(), createdAt: DateTime.now()),
+    ];
+  }
+
+  List<TransactionModel> _getFakeTransactions(String? specificRetailerId) {
+    List<TransactionModel> fakeList = [
+      TransactionModel(id: 'sos_t1', retailerId: 'sos_1', retailerName: 'Rahul Traders', category: collectionPath, amount: 2500, isCredit: false, details: '10x Cement Bags', billNumber: 'B-101', date: DateTime.now().subtract(const Duration(days: 1)), imagePath: '', isCertified: true, providerName: 'Satyam'),
+      TransactionModel(id: 'sos_t2', retailerId: 'sos_2', retailerName: 'Amit Store', category: collectionPath, amount: 1500, isCredit: true, details: 'Cash Received', billNumber: '', date: DateTime.now().subtract(const Duration(days: 2)), imagePath: '', isCertified: true, providerName: 'Satyam'),
+    ];
+    if (specificRetailerId != null) return fakeList.where((t) => t.retailerId == specificRetailerId).toList();
+    return fakeList;
+  }
+
+  List<ItemModel> _getFakeItems() {
+    return [
+      ItemModel(id: 'sos_i1', name: 'UltraTech Cement', salesPrice: 400, purchasePrice: 380, stockQuantity: 150, unit: 'Bags'),
+    ];
+  }
 
   // ==============================================================================
   // 1. ONE-TIME MIGRATION TOOL (Fixes "No Collections Found" Issue)
   // ==============================================================================
   Future<void> runMigration() async {
+    if(isSosMode) return;
     print("STARTING MIGRATION...");
     var snapshot = await _db.collection('shops').doc(shopId).collection('transactions').get();
 
@@ -47,19 +72,24 @@ class DatabaseService {
   // 2. RETAILERS / CUSTOMERS (Dynamic)
   // ==============================================================================
 
-  Stream<List<RetailerModel>> getRetailers() {
-    return _db
-        .collection('shops')
-        .doc(shopId)
-        .collection(collectionPath)
-        .orderBy('lastTransactionDate', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => RetailerModel.fromDocument(doc))
-        .toList());
+  Stream<List<RetailerModel>> getRetailers() async* {
+    if (isSosMode) {
+      yield _getFakeRetailers(); // <--- Yields fake data safely
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection(collectionPath)
+          .orderBy('lastTransactionDate', descending: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => RetailerModel.fromDocument(doc))
+          .toList());
+    }
   }
 
   Future<DocumentReference> addRetailerReturnRef(String name, String phone, String address) async {
+    if(isSosMode) return _db.collection('fake').doc();
     return await _db.collection('shops').doc(shopId).collection(collectionPath).add({
       'name': name,
       'phone': phone,
@@ -73,14 +103,17 @@ class DatabaseService {
   }
 
   Future<void> addRetailer(String name, String phone, String address) async {
+    if(isSosMode) return;
     await addRetailerReturnRef(name, phone, address);
   }
 
   Future<void> updateRetailer(String id, Map<String, dynamic> data) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).collection(collectionPath).doc(id).update(data);
   }
 
   Future<void> deleteRetailer(String id) async {
+    if(isSosMode) return;
     WriteBatch batch = _db.batch();
 
     // Delete associated transactions
@@ -105,30 +138,38 @@ class DatabaseService {
   // 3. TRANSACTIONS (Shared Collection, Filtered by Category)
   // ==============================================================================
 
-  Stream<List<TransactionModel>> getTransactions(String retailerId) {
-    return _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('transactions')
-        .where('retailerId', isEqualTo: retailerId)
-        .orderBy('date', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => TransactionModel.fromDocument(doc))
-        .toList());
+  Stream<List<TransactionModel>> getTransactions(String retailerId) async* {
+    if (isSosMode) {
+      yield _getFakeTransactions(retailerId);
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: retailerId)
+          .orderBy('date', descending: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList());
+    }
   }
 
-  Stream<List<TransactionModel>> getAllTransactions() {
-    return _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('transactions')
-        .where('category', isEqualTo: collectionPath) // <--- CRITICAL FILTER
-        .orderBy('date', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => TransactionModel.fromDocument(doc))
-        .toList());
+  Stream<List<TransactionModel>> getAllTransactions() async* {
+    if (isSosMode) {
+      yield _getFakeTransactions(null);
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('category', isEqualTo: collectionPath)
+          .orderBy('date', descending: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList());
+    }
   }
 
   Future<void> addTransaction({
@@ -143,6 +184,7 @@ class DatabaseService {
     String? imagePath,
     bool isCertified=false,
   }) async {
+    if(isSosMode) return;
     WriteBatch batch = _db.batch();
 
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
@@ -185,6 +227,7 @@ class DatabaseService {
     required DateTime newDate,
     String? newImagePath,
   }) async {
+    if(isSosMode) return;
     WriteBatch batch = _db.batch();
 
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
@@ -214,16 +257,20 @@ class DatabaseService {
     await batch.commit();
   }
 
-  Stream<List<ItemModel>> getItems() {
-    return _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('items')
-        .orderBy('name')
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-        .map((doc) => ItemModel.fromDocument(doc))
-        .toList());
+  Stream<List<ItemModel>> getItems() async* {
+    if (isSosMode) {
+      yield _getFakeItems();
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('items')
+          .orderBy('name')
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => ItemModel.fromDocument(doc))
+          .toList());
+    }
   }
 
   Future<void> addItem({
@@ -233,6 +280,7 @@ class DatabaseService {
     required double stock,
     required String unit,
   }) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).collection('items').add({
       'name': name,
       'salesPrice': salesPrice,
@@ -244,14 +292,17 @@ class DatabaseService {
   }
 
   Future<void> updateItem(String id, Map<String, dynamic> data) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).collection('items').doc(id).update(data);
   }
 
   Future<void> deleteItem(String id) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).collection('items').doc(id).delete();
   }
 
   Future<void> deleteTransaction(String transactionId, String retailerId, double amount, bool isCredit, bool isCertified) async {
+    if(isSosMode) return;
     WriteBatch batch = _db.batch();
 
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
@@ -268,6 +319,7 @@ class DatabaseService {
   }
 
   Future<void> markAsCertified(String transactionId) async {
+    if(isSosMode) return;
     await _db
         .collection('shops')
         .doc(shopId)
@@ -277,6 +329,7 @@ class DatabaseService {
   }
 
   Future<void> recalculateBalance(String retailerId) async {
+    if(isSosMode) return;
     final snapshot = await _db
         .collection('shops')
         .doc(shopId)
@@ -306,21 +359,29 @@ class DatabaseService {
   // 4. NOTIFICATIONS
   // ==============================================================================
 
-  Stream<List<NotificationModel>> getNotifications() {
-    return _db
-        .collection('shops')
-        .doc(shopId)
-        .collection('notifications')
-        .orderBy('date', descending: true)
-        .snapshots()
-        .map((s) => s.docs.map((d) => NotificationModel.fromDocument(d)).toList());
+  Stream<List<NotificationModel>> getNotifications() async* {
+    if (isSosMode) {
+      yield []; // Return empty list safely in SOS mode
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('notifications')
+          .orderBy('date', descending: true)
+          .snapshots()
+          .map((s) => s.docs
+          .map((d) => NotificationModel.fromDocument(d))
+          .toList());
+    }
   }
 
   Future<void> deleteNotification(String id) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).collection('notifications').doc(id).delete();
   }
 
   Future<void> checkInactiveRetailers() async {
+    if(isSosMode) return;
     final snapshot = await _db.collection('shops').doc(shopId).collection(collectionPath).get();
     final now = DateTime.now();
     final fiveDaysAgo = now.subtract(const Duration(days: 5));
@@ -362,6 +423,7 @@ class DatabaseService {
   // ==============================================================================
 
   Future<String> uploadImage(File image) async {
+    if(isSosMode) return '';
     String fileName = DateTime.now().millisecondsSinceEpoch.toString();
     Reference ref = FirebaseStorage.instance.ref().child('receipts/$shopId/$fileName.jpg');
     UploadTask uploadTask = ref.putFile(image);
@@ -375,6 +437,7 @@ class DatabaseService {
 
   // Updated to accept Map to fix positional argument error
   Future<void> updateShopProfile(Map<String, dynamic> data) async {
+    if(isSosMode) return;
     await _db.collection('shops').doc(shopId).set(data, SetOptions(merge: true));
   }
 }

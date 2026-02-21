@@ -3,10 +3,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
+// Screens
 import 'package:satyam_nursery_and_traders/screens/login/login_screen.dart';
-import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
-import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; // Import the new provider
+
+// Services & Providers
+import 'package:satyam_nursery_and_traders/services/database_service.dart';
+import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart';
+import 'package:satyam_nursery_and_traders/providers/sos_provider.dart'; // <--- ADDED IMPORT
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,19 +39,24 @@ class MyApp extends StatelessWidget {
         // 2. App Mode Provider (Wholesale vs Retail State)
         ChangeNotifierProvider(create: (_) => AppModeProvider()),
 
-        // 3. Database Service (GLOBAL ACCESS)
-        // ProxyProvider2 listens to BOTH:
+        // 3. SOS Provider (Decoy Mode State) <--- ADDED PROVIDER
+        ChangeNotifierProvider(create: (_) => SosProvider()),
+
+        // 4. Database Service (GLOBAL ACCESS)
+        // ProxyProvider3 listens to THREE things:
         //  - User (to get the Shop ID)
-        //  - AppModeProvider (to get the correct collection: 'retailers' or 'customers')
-        ProxyProvider2<User?, AppModeProvider, DatabaseService>(
-          update: (_, user, appMode, __) => DatabaseService(
+        //  - AppModeProvider (to get the correct collection)
+        //  - SosProvider (to switch to the fake offline database)
+        ProxyProvider3<User?, AppModeProvider, SosProvider, DatabaseService>(
+          update: (_, user, appMode, sos, __) => DatabaseService(
             shopId: user?.uid ?? 'temp_shop_id',
-            collectionPath: appMode.collectionName, // Dynamic Collection Path
+            collectionPath: appMode.collectionName,
+            isSosMode: sos.isSosMode, // <--- PASSING THE STATE TO DATABASE SERVICE
           ),
         ),
       ],
 
-      // 4. Theme & Material App
+      // Theme & Material App
       child: ValueListenableBuilder<ThemeMode>(
         valueListenable: themeNotifier,
         builder: (context, currentMode, child) {
