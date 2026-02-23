@@ -8,6 +8,7 @@ import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/screens/items/items_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
+import 'package:satyam_nursery_and_traders/screens/settings/invoice_settings_screen.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/services/bulk_upload_service.dart';
 import 'package:satyam_nursery_and_traders/screens/collections/CollectionScreen.dart';
@@ -315,6 +316,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Data Fixed! Refreshing...")));
                 }
               },
+            ),
+            ListTile(
+                leading: const Icon(Icons.receipt_long, color: Colors.deepPurple),
+                title: const Text("Invoice Settings"),
+                onTap: () {
+                  Navigator.pop(context);
+                  Navigator.push(context, MaterialPageRoute(builder: (context) => const InvoiceSettingsScreen()));
+                }
             ),
 
             const Divider(),

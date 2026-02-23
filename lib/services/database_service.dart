@@ -172,7 +172,8 @@ class DatabaseService {
     }
   }
 
-  Future<void> addTransaction({
+  // --- UPDATED: Now returns a Future<String> containing the generated Document ID! ---
+  Future<String> addTransaction({
     required String retailerId,
     required String retailerName,
     required double amount,
@@ -184,7 +185,7 @@ class DatabaseService {
     String? imagePath,
     bool isCertified=false,
   }) async {
-    if(isSosMode) return;
+    if(isSosMode) return 'sos_dummy_id';
     WriteBatch batch = _db.batch();
 
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
@@ -213,8 +214,48 @@ class DatabaseService {
     });
 
     await batch.commit();
+    return transRef.id; // Returns the ID so the UI can track it!
   }
 
+  // --- NEW FUNCTION: Only used by the Bill Generator Screen to ensure safe Revert & Reapply math ---
+  Future<void> updateBillTransaction({
+    required String transactionId,
+    required String retailerId,
+    required double oldDueAmount,
+    required double newDueAmount,
+    required double amount,
+    required bool isCredit,
+    required String details,
+    String? imagePath,
+  }) async {
+    if(isSosMode) return;
+    WriteBatch batch = _db.batch();
+
+    // 1. Update the actual transaction document with new details and amounts
+    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
+    Map<String, dynamic> updateData = {
+      'amount': amount,
+      'isCredit': isCredit,
+      'details': details,
+    };
+    if (imagePath != null) updateData['imagePath'] = imagePath;
+    batch.update(transRef, updateData);
+
+    // 2. Safely Revert and Reapply the Retailer's Balance
+    // netChange = (What the balance should be now) - (What the balance was before)
+    double netChange = newDueAmount - oldDueAmount;
+
+    if (netChange != 0) {
+      DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+      batch.update(retailerRef, {
+        'balance': FieldValue.increment(netChange),
+      });
+    }
+
+    await batch.commit();
+  }
+
+  // --- UNTOUCHED: Your original edit function remains safe! ---
   Future<void> updateTransaction({
     required String transactionId,
     required String retailerId,

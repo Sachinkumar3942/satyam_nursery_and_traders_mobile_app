@@ -11,7 +11,8 @@ import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
 // Services & Providers
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart';
-import 'package:satyam_nursery_and_traders/providers/sos_provider.dart'; // <--- ADDED IMPORT
+import 'package:satyam_nursery_and_traders/providers/sos_provider.dart';
+import 'package:satyam_nursery_and_traders/providers/invoice_settings_provider.dart'; // <--- ADDED IMPORT
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,10 +40,13 @@ class MyApp extends StatelessWidget {
         // 2. App Mode Provider (Wholesale vs Retail State)
         ChangeNotifierProvider(create: (_) => AppModeProvider()),
 
-        // 3. SOS Provider (Decoy Mode State) <--- ADDED PROVIDER
+        // 3. SOS Provider (Decoy Mode State)
         ChangeNotifierProvider(create: (_) => SosProvider()),
 
-        // 4. Database Service (GLOBAL ACCESS)
+        // 4. Invoice Settings Provider (PDF preferences, terms, phone, etc.) <--- ADDED PROVIDER
+        ChangeNotifierProvider(create: (_) => InvoiceSettingsProvider()),
+
+        // 5. Database Service (GLOBAL ACCESS)
         // ProxyProvider3 listens to THREE things:
         //  - User (to get the Shop ID)
         //  - AppModeProvider (to get the correct collection)
@@ -51,7 +55,7 @@ class MyApp extends StatelessWidget {
           update: (_, user, appMode, sos, __) => DatabaseService(
             shopId: user?.uid ?? 'temp_shop_id',
             collectionPath: appMode.collectionName,
-            isSosMode: sos.isSosMode, // <--- PASSING THE STATE TO DATABASE SERVICE
+            isSosMode: sos.isSosMode,
           ),
         ),
       ],
@@ -117,10 +121,7 @@ class AuthWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Watch the User stream provided by MultiProvider above
     final user = Provider.of<User?>(context);
-
-    // Decision Logic
     if (user == null) {
       return const LoginScreen();
     } else {
