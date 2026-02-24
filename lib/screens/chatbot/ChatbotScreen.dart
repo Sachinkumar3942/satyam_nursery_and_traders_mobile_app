@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/services/report_service.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:satyam_nursery_and_traders/services/ai_assistant_service.dart';
+import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 
 class ChatbotScreen extends StatefulWidget {
   const ChatbotScreen({super.key});
@@ -12,6 +15,11 @@ class ChatbotScreen extends StatefulWidget {
 
 class _ChatbotScreenState extends State<ChatbotScreen> {
   final TextEditingController _controller = TextEditingController();
+
+  // --- SPEECH TO TEXT VARIABLES ---
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _isListening = false;
+
   final List<Map<String, dynamic>> _messages = [
     {
       'text': "Hello! I am your Smart Assistant. 🤖\n\nYou can ask me to:\n1. Add a retailer (e.g. 'Add Amit 9876543210')\n2. Prepare reports (e.g. 'Give me sales report')\n3. Navigate (e.g. 'Go to collections')\n\nHow can I help?",
@@ -20,8 +28,45 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   ];
   bool _isTyping = false;
 
+  // --- MICROPHONE LOGIC ---
+  void _listen() async {
+    if (!_isListening) {
+      bool available = await _speech.initialize(
+        onStatus: (status) {
+          // Automatically reset the mic icon when they stop talking
+          if (status == 'done' || status == 'notListening') {
+            if (mounted) setState(() => _isListening = false);
+          }
+        },
+        onError: (errorNotification) => print('Error: $errorNotification'),
+      );
+
+      if (available) {
+        setState(() => _isListening = true);
+        _speech.listen(
+          localeId: 'hi_IN', // Supports Hindi & Hinglish perfectly
+          onResult: (val) {
+            setState(() {
+              // Live update the text field as they speak
+              _controller.text = val.recognizedWords;
+            });
+          },
+        );
+      }
+    } else {
+      setState(() => _isListening = false);
+      _speech.stop();
+    }
+  }
+
   void _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
+
+    // Stop listening if they hit send while the mic is still active
+    if (_isListening) {
+      _speech.stop();
+      setState(() => _isListening = false);
+    }
 
     setState(() {
       _messages.add({'text': text, 'isUser': true});
@@ -44,6 +89,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   Future<String> _processCommand(String input) async {
     final db = Provider.of<DatabaseService>(context, listen: false);
 
+    // 1. HARDCODED RULE: Add Retailer
     if (input.contains("add") && (input.contains("retailer") || input.contains("customer"))) {
       try {
         RegExp phoneReg = RegExp(r'[6-9]\d{9}');
@@ -66,6 +112,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
       }
     }
 
+    // 2. HARDCODED RULE: Generate PDF
     if (input.contains("pdf") || input.contains("report") || input.contains("statement")) {
       try {
         var snapshot = await db.getRetailers().first;
@@ -77,19 +124,66 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
       }
     }
 
+    // 3. HARDCODED RULE: Navigation
     if (input.contains("go to") || input.contains("open") || input.contains("show")) {
       if (input.contains("profile")) return "To view your profile, tap the Menu icon (top right) > My Profile.";
       if (input.contains("collection")) return "Tap the 'Collections' tab at the bottom of the screen.";
       if (input.contains("retailer") || input.contains("list")) return "Tap the 'Retailers' tab at the bottom of the screen.";
     }
 
-    if (input.contains("received") || input.contains("got") || input.contains("paid")) {
-      return "To add a transaction, please go to the Retailers list, search for the person, and tap 'You Got' or 'You Gave'. I can't do that directly yet to avoid mistakes!";
+    // ==========================================
+    // 4. THE MAGIC: Send everything else to Gemini to check for Transactions!
+    // ==========================================
+    try {
+      // Fetch retailers so Gemini knows who is in your database
+      List<RetailerModel> retailers = await db.getRetailers().first;
+
+      // 🚨 DEBUG PRINT 1: Check if the database is actually sending the list
+      print("====== DEBUG 1: Retailers Found = ${retailers.length} ======");
+      for(var r in retailers) { print("Retailer: ${r.name} (ID: ${r.id})"); }
+
+      // Pass the spoken text to our Gemini Service
+      final aiResult = await AIAssistantService.parseTransactionCommand(input, retailers);
+
+      // 🚨 DEBUG PRINT 2: Check exactly what Gemini responded with!
+      print("====== DEBUG 2: Gemini Response = $aiResult ======");
+
+      // If Gemini successfully parsed a transaction:
+      if (aiResult != null && aiResult['retailerId'] != null && aiResult['retailerId'] != 'null') {
+
+        DateTime? parsedDate;
+        if (aiResult['date'] != null) parsedDate = DateTime.tryParse(aiResult['date']);
+        double finalAmount = (aiResult['amount'] as num).toDouble();
+        // Save to Database!
+        await db.addTransaction(
+          retailerId: aiResult['retailerId'],
+          retailerName: aiResult['retailerName'],
+          amount: finalAmount,
+          isCredit: aiResult['isCredit'],
+          details: aiResult['details'],
+          billNumber: "AI-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}",
+          customDate: parsedDate,
+          isCertified: true,
+        );
+
+        // Calculate New Balance to show in chat
+        RetailerModel targetRetailer = retailers.firstWhere((r) => r.id == aiResult['retailerId']);
+        double impact = aiResult['isCredit'] ? -finalAmount : finalAmount;
+        double newBalance = targetRetailer.balance + impact;
+
+        String actionText = aiResult['isCredit'] ? "Received payment of" : "Added items worth";
+        return "✅ Success! $actionText ₹${aiResult['amount']} to ${aiResult['retailerName']}.\n\nNew Balance: ₹${newBalance.toStringAsFixed(0)}";
+      } else {
+        print("====== DEBUG 3: Skipped saving. aiResult was null or missing retailerId ======");
+      }
+    } catch (e) {
+      print("====== DEBUG 4: Crash in ChatbotScreen ======");
+      print(e.toString());
     }
 
-    return "I didn't understand that. Try saying:\n• 'Add customer Ravi 9000012345'\n• 'Generate PDF report'\n• 'Where is my profile?'";
+    // 5. Ultimate Fallback (If AI couldn't parse it)
+    return "I didn't quite catch that. You can say things like:\n• 'Khushi traders se 500 rs mila'\n• 'Saraswati traders ka 100 bag add karo 330 rate se'";
   }
-
   @override
   Widget build(BuildContext context) {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -154,14 +248,15 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
             color: isDark ? Colors.black26 : Colors.white,
-            child: SafeArea( // Ensures it respects iPhone home bar
+            child: SafeArea(
               child: Row(
                 children: [
+                  // Text Field
                   Expanded(
                     child: TextField(
                       controller: _controller,
                       decoration: InputDecoration(
-                        hintText: "Type a command...",
+                        hintText: "Type or speak a command...",
                         filled: true,
                         fillColor: isDark ? Colors.grey[800] : Colors.grey[100],
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(25), borderSide: BorderSide.none),
@@ -170,12 +265,30 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundColor: Colors.blue[900],
-                    child: IconButton(
-                      icon: const Icon(Icons.send, color: Colors.white, size: 20),
-                      onPressed: () => _sendMessage(_controller.text),
+
+                  // Mic Button
+                  GestureDetector(
+                    onTap: _listen,
+                    child: CircleAvatar(
+                      radius: 22,
+                      // Turn red when listening to give visual feedback
+                      backgroundColor: _isListening ? Colors.red : (isDark ? Colors.grey[800] : Colors.grey[300]),
+                      child: Icon(
+                          _isListening ? Icons.mic : Icons.mic_none,
+                          color: _isListening ? Colors.white : (isDark ? Colors.white : Colors.black87),
+                          size: 20
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+
+                  // Send Button
+                  GestureDetector(
+                    onTap: () => _sendMessage(_controller.text),
+                    child: CircleAvatar(
+                      radius: 22,
+                      backgroundColor: Colors.blue[900],
+                      child: const Icon(Icons.send, color: Colors.white, size: 20),
                     ),
                   ),
                 ],
