@@ -49,14 +49,17 @@ class AIAssistantService {
       return null;
     } catch (e) {
       print("🚨 [AI CRASH]: $e");
+      String errorString = e.toString().toLowerCase();
+      if (errorString.contains('quota') || errorString.contains('429') || errorString.contains('rate limit')) {
+        return {"error": "quota"};
+      }
+
       return null;
     }
   }
 
-  // --- NEW FUNCTION: The Financial Analyst ---
   static Future<String> generateCreditScore(String retailerName, List<dynamic> transactions) async {
     try {
-      // Convert the transaction history into a readable list for the AI
       String txHistory = transactions.map((t) => "Amount: ₹${t.amount}, isCredit: ${t.isCredit}").join("\n");
 
       if (transactions.isEmpty) {

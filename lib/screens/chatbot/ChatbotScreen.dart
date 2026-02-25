@@ -140,6 +140,9 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
       final aiResult = await AIAssistantService.parseTransactionCommand(input, retailers);
 
       if (aiResult != null) {
+        if (aiResult['error'] == 'quota') {
+          return "⚠️ Ledgorax AI is taking a rest! The daily free limit has been reached. Please add this entry manually. (Limits reset daily at 1:30 PM IST).";
+        }
 
         // --- 4A. HANDLE GENERAL QUESTIONS ---
         if (aiResult['intent'] == 'query') {
