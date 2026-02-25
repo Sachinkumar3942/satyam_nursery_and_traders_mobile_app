@@ -22,7 +22,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
   final List<Map<String, dynamic>> _messages = [
     {
-      'text': "Hello! I am your Smart Assistant. 🤖\n\nYou can ask me to:\n1. Add a retailer (e.g. 'Add Amit 9876543210')\n2. Prepare reports (e.g. 'Give me sales report')\n3. Navigate (e.g. 'Go to collections')\n\nHow can I help?",
+      'text': "Hello! I am your Smart Assistant. 🤖\n\nYou can ask me to:\n1. Add a transaction (e.g. 'Amit se 500 mila')\n2. Check balances (e.g. 'Sabse zyada udhaar kiska hai?')\n3. Analyze Risk (e.g. 'Ravi ka record kaisa hai?')",
       'isUser': false
     }
   ];
@@ -33,7 +33,6 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     if (!_isListening) {
       bool available = await _speech.initialize(
         onStatus: (status) {
-          // Automatically reset the mic icon when they stop talking
           if (status == 'done' || status == 'notListening') {
             if (mounted) setState(() => _isListening = false);
           }
@@ -47,7 +46,6 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
           localeId: 'hi_IN', // Supports Hindi & Hinglish perfectly
           onResult: (val) {
             setState(() {
-              // Live update the text field as they speak
               _controller.text = val.recognizedWords;
             });
           },
@@ -62,7 +60,6 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   void _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
-    // Stop listening if they hit send while the mic is still active
     if (_isListening) {
       _speech.stop();
       setState(() => _isListening = false);
@@ -132,58 +129,68 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     }
 
     // ==========================================
-    // 4. THE MAGIC: Send everything else to Gemini to check for Transactions!
+    // 4. THE MAGIC: Send to Gemini! (Handles Transactions, Queries & Risk)
     // ==========================================
     try {
-      // Fetch retailers so Gemini knows who is in your database
+      print("🗣️ [CHAT] User said: $input");
+
       List<RetailerModel> retailers = await db.getRetailers().first;
+      print("📊 [CHAT] Found ${retailers.length} retailers in DB.");
 
-      // 🚨 DEBUG PRINT 1: Check if the database is actually sending the list
-      print("====== DEBUG 1: Retailers Found = ${retailers.length} ======");
-      for(var r in retailers) { print("Retailer: ${r.name} (ID: ${r.id})"); }
-
-      // Pass the spoken text to our Gemini Service
       final aiResult = await AIAssistantService.parseTransactionCommand(input, retailers);
 
-      // 🚨 DEBUG PRINT 2: Check exactly what Gemini responded with!
-      print("====== DEBUG 2: Gemini Response = $aiResult ======");
+      if (aiResult != null) {
 
-      // If Gemini successfully parsed a transaction:
-      if (aiResult != null && aiResult['retailerId'] != null && aiResult['retailerId'] != 'null') {
+        // --- 4A. HANDLE GENERAL QUESTIONS ---
+        if (aiResult['intent'] == 'query') {
+          return "📊 ${aiResult['answer']}";
+        }
 
-        DateTime? parsedDate;
-        if (aiResult['date'] != null) parsedDate = DateTime.tryParse(aiResult['date']);
-        double finalAmount = (aiResult['amount'] as num).toDouble();
-        // Save to Database!
-        await db.addTransaction(
-          retailerId: aiResult['retailerId'],
-          retailerName: aiResult['retailerName'],
-          amount: finalAmount,
-          isCredit: aiResult['isCredit'],
-          details: aiResult['details'],
-          billNumber: "AI-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}",
-          customDate: parsedDate,
-          isCertified: true,
-        );
+        // --- 4B. HANDLE CREDIT SCORE / RISK ANALYSIS ---
+        if (aiResult['intent'] == 'risk_analysis' && aiResult['retailerId'] != null) {
+          String name = aiResult['retailerName'];
+          print("🔍 [AI] Fetching the last 50 transactions for $name...");
 
-        // Calculate New Balance to show in chat
-        RetailerModel targetRetailer = retailers.firstWhere((r) => r.id == aiResult['retailerId']);
-        double impact = aiResult['isCredit'] ? -finalAmount : finalAmount;
-        double newBalance = targetRetailer.balance + impact;
+          List<dynamic> recentTransactions = await db.getRecentTransactionsForAI(aiResult['retailerId']);
+          return await AIAssistantService.generateCreditScore(name, recentTransactions);
+        }
 
-        String actionText = aiResult['isCredit'] ? "Received payment of" : "Added items worth";
-        return "✅ Success! $actionText ₹${aiResult['amount']} to ${aiResult['retailerName']}.\n\nNew Balance: ₹${newBalance.toStringAsFixed(0)}";
-      } else {
-        print("====== DEBUG 3: Skipped saving. aiResult was null or missing retailerId ======");
+        // --- 4C. HANDLE TRANSACTIONS ---
+        if (aiResult['intent'] == 'transaction' && aiResult['retailerId'] != null) {
+          print("✅ [CHAT] AI parsed Transaction! Saving to DB...");
+
+          DateTime? parsedDate;
+          if (aiResult['date'] != null) parsedDate = DateTime.tryParse(aiResult['date']);
+
+          double finalAmount = (aiResult['amount'] as num).toDouble();
+
+          await db.addTransaction(
+            retailerId: aiResult['retailerId'],
+            retailerName: aiResult['retailerName'],
+            amount: finalAmount,
+            isCredit: aiResult['isCredit'],
+            details: aiResult['details'],
+            billNumber: "AI-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}",
+            customDate: parsedDate,
+            isCertified: true,
+          );
+
+          RetailerModel targetRetailer = retailers.firstWhere((r) => r.id == aiResult['retailerId']);
+          double impact = aiResult['isCredit'] ? -finalAmount : finalAmount;
+          double newBalance = targetRetailer.balance + impact;
+
+          String actionText = aiResult['isCredit'] ? "Received payment of" : "Added items worth";
+          return "✅ Success! $actionText ₹${finalAmount.toStringAsFixed(0)} to ${aiResult['retailerName']}.\n\nNew Balance: ₹${newBalance.toStringAsFixed(0)}";
+        }
       }
     } catch (e) {
-      print("====== DEBUG 4: Crash in ChatbotScreen ======");
-      print(e.toString());
+      print("🚨 [CHAT CRASH]: $e");
     }
 
-    // 5. Ultimate Fallback (If AI couldn't parse it)
-    return "I didn't quite catch that. You can say things like:\n• 'Khushi traders se 500 rs mila'\n• 'Saraswati traders ka 100 bag add karo 330 rate se'";
+    // 5. Ultimate Fallback
+    return "I didn't quite catch that. Try saying:\n• 'Khushi traders se 500 rs mila'\n• 'Sabse zyada udhaar kiska hai?'\n• 'Amit ka record kaisa hai?'";
   }
+
   @override
   Widget build(BuildContext context) {
     bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -271,7 +278,6 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                     onTap: _listen,
                     child: CircleAvatar(
                       radius: 22,
-                      // Turn red when listening to give visual feedback
                       backgroundColor: _isListening ? Colors.red : (isDark ? Colors.grey[800] : Colors.grey[300]),
                       child: Icon(
                           _isListening ? Icons.mic : Icons.mic_none,

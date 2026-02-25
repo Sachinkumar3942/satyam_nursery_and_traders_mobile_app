@@ -472,6 +472,26 @@ class DatabaseService {
     return await snapshot.ref.getDownloadURL();
   }
 
+  Future<List<TransactionModel>> getRecentTransactionsForAI(String retailerId) async {
+    try {
+      // FIX 1: Pointed the query to your exact subcollection path using shopId
+      final snapshot = await _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: retailerId)
+          .orderBy('date', descending: true)
+          .limit(50)
+          .get();
+
+      // FIX 2: Swapped fromMap to your custom fromDocument method!
+      return snapshot.docs.map((doc) => TransactionModel.fromDocument(doc)).toList();
+    } catch (e) {
+      print("Error fetching recent transactions: $e");
+      return [];
+    }
+  }
+
   Stream<DocumentSnapshot> getShopProfile() {
     return _db.collection('shops').doc(shopId).snapshots();
   }
