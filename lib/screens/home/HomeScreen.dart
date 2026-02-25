@@ -6,6 +6,7 @@ import 'package:satyam_nursery_and_traders/main.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
+import 'package:satyam_nursery_and_traders/screens/home/widgets/DailyCollectionScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/items/items_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
 import 'package:satyam_nursery_and_traders/screens/settings/invoice_settings_screen.dart';
@@ -325,7 +326,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   Navigator.push(context, MaterialPageRoute(builder: (context) => const InvoiceSettingsScreen()));
                 }
             ),
-
+            ListTile(
+              leading: const Icon(Icons.document_scanner, color: Colors.blue),
+              title: const Text('Daily Collection Scanner'),
+              onTap: () {
+                Navigator.pop(context); // Close the drawer
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const DailyCollectionScreen()),
+                );
+              },
+            ),
             const Divider(),
             ListTile(leading: const Icon(Icons.logout, color: Colors.red), title: const Text("Logout", style: TextStyle(color: Colors.red)), onTap: _handleLogout),
           ],

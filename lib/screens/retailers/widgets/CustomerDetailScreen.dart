@@ -10,6 +10,10 @@ import 'package:satyam_nursery_and_traders/screens/retailers/widgets/customer_pr
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/entry_detail_screen.dart';
 import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; // Import AppModeProvider
 import 'dart:async';
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'dart:io';
+import 'dart:typed_data';
 // --- NEW IMPORTS FOR BILL/CHALAN ---
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/bill_generator_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/chalan_generator_screen.dart';
@@ -59,6 +63,205 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 
     if (await canLaunchUrl(url)) await launchUrl(url);
     else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("WhatsApp not found")));
+  }
+
+  // ==============================================================================
+  // 4B. GENERATE PDF AND SHARE VIA WHATSAPP (Hidden Generation)
+  // ==============================================================================
+  Future<void> _sharePdfViaWhatsApp(List<TransactionModel> transactions) async {
+    // 1. Show a loading indicator so the user knows it's working
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Generating PDF to share... Please wait.", style: TextStyle(color: Colors.white)), backgroundColor: Colors.blue, duration: Duration(seconds: 2)),
+    );
+
+    try {
+      final pdf = pw.Document();
+      final font = await PdfGoogleFonts.robotoRegular();
+      final boldFont = await PdfGoogleFonts.robotoBold();
+
+      // --- EXACT SAME MATH & LOGIC AS YOUR PRINT PDF FUNCTION ---
+      List<TransactionModel> chronoList = List.from(transactions);
+      chronoList.sort((a, b) => a.date.compareTo(b.date));
+
+      Map<String, double> balanceMap = {};
+      double runningBal = 0;
+      double grandTotalDebit = 0;
+      double grandTotalCredit = 0;
+
+      for (var t in chronoList) {
+        if (t.isCredit) {
+          runningBal -= t.amount;
+          grandTotalCredit += t.amount;
+        } else {
+          runningBal += t.amount;
+          grandTotalDebit += t.amount;
+        }
+        balanceMap[t.id] = runningBal;
+      }
+
+      double grandNetBalance = grandTotalDebit - grandTotalCredit;
+
+      List<TransactionModel> displayList = List.from(transactions);
+      displayList.sort((a, b) => b.date.compareTo(a.date));
+
+      Map<String, List<TransactionModel>> grouped = {};
+      for (var t in displayList) {
+        String key = DateFormat('MMMM yyyy').format(t.date);
+        if (!grouped.containsKey(key)) grouped[key] = [];
+        grouped[key]!.add(t);
+      }
+
+      // --- BUILD THE PDF PAGES ---
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(32),
+          theme: pw.ThemeData.withFont(base: font, bold: boldFont),
+          build: (pw.Context context) {
+            List<pw.Widget> widgets = [];
+
+            widgets.add(pw.Header(
+              level: 0,
+              child: pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text("SATYAM TRADERS", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
+                  pw.Text("Statement", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+                ],
+              ),
+            ));
+
+            widgets.add(pw.Container(
+                padding: const pw.EdgeInsets.all(12),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.grey400),
+                  color: PdfColors.grey100,
+                  borderRadius: pw.BorderRadius.circular(4),
+                ),
+                child: pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                    children: [
+                      pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                        pw.Text("Customer: ${widget.retailer.name}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                        pw.Text("Phone: ${widget.retailer.phone}"),
+                        pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+                      ]),
+                      pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                        pw.Row(children: [
+                          pw.Text("Total Debit: ", style: const pw.TextStyle(fontSize: 10)),
+                          pw.Text("₹ ${_currencyFormat.format(grandTotalDebit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
+                        ]),
+                        pw.Row(children: [
+                          pw.Text("Total Credit: ", style: const pw.TextStyle(fontSize: 10)),
+                          pw.Text("₹ ${_currencyFormat.format(grandTotalCredit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
+                        ]),
+                        pw.SizedBox(height: 4),
+                        pw.Text(
+                            "Net Due: ₹ ${_currencyFormat.format(grandNetBalance.abs())} ${grandNetBalance >= 0 ? 'Dr' : 'Cr'}",
+                            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: grandNetBalance >= 0 ? PdfColors.red900 : PdfColors.green900)
+                        ),
+                      ]),
+                    ]
+                )
+            ));
+            widgets.add(pw.SizedBox(height: 20));
+
+            grouped.forEach((month, monthTrans) {
+              double mDebit = 0;
+              double mCredit = 0;
+
+              List<pw.TableRow> tableRows = [
+                pw.TableRow(
+                    decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+                    children: [
+                      _buildPdfCell("Date", isHeader: true),
+                      _buildPdfCell("Details", isHeader: true),
+                      _buildPdfCell("Debit (-)", isHeader: true, alignRight: true),
+                      _buildPdfCell("Credit (+)", isHeader: true, alignRight: true),
+                      _buildPdfCell("Bal", isHeader: true, alignRight: true),
+                    ]
+                )
+              ];
+
+              for(var t in monthTrans) {
+                if (t.isCredit) mCredit += t.amount;
+                else mDebit += t.amount;
+
+                double bal = balanceMap[t.id] ?? 0;
+
+                tableRows.add(
+                    pw.TableRow(
+                        children: [
+                          _buildPdfCell(DateFormat('dd-MMM').format(t.date)),
+                          pw.Padding(padding: const pw.EdgeInsets.all(5), child: pw.Text(t.details)),
+                          _buildPdfCell(t.isCredit ? "" : _currencyFormat.format(t.amount), alignRight: true),
+                          _buildPdfCell(t.isCredit ? _currencyFormat.format(t.amount) : "", alignRight: true),
+                          _buildPdfCell("${_currencyFormat.format(bal.abs())} ${bal >= 0 ? 'Dr':'Cr'}", alignRight: true),
+                        ]
+                    )
+                );
+              }
+
+              double mNet = mDebit - mCredit;
+
+              widgets.add(pw.SizedBox(height: 10));
+              widgets.add(pw.Text(month, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.blue800)));
+              widgets.add(pw.SizedBox(height: 4));
+
+              widgets.add(pw.Table(
+                  border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+                  columnWidths: {
+                    0: const pw.FlexColumnWidth(2),
+                    1: const pw.FlexColumnWidth(4),
+                    2: const pw.FlexColumnWidth(2),
+                    3: const pw.FlexColumnWidth(2),
+                    4: const pw.FlexColumnWidth(2.5),
+                  },
+                  children: tableRows
+              ));
+
+              widgets.add(pw.Container(
+                  color: PdfColors.grey100,
+                  padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                  child: pw.Row(
+                      mainAxisAlignment: pw.MainAxisAlignment.end,
+                      children: [
+                        pw.Text("Month Total:  ", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                        pw.Text("Debit: ${_currencyFormat.format(mDebit)}   ", style: pw.TextStyle(color: PdfColors.red, fontSize: 10)),
+                        pw.Text("Credit: ${_currencyFormat.format(mCredit)}   ", style: pw.TextStyle(color: PdfColors.green, fontSize: 10)),
+                        pw.Text("Net: ${_currencyFormat.format(mNet.abs())} ${mNet>=0?'Dr':'Cr'}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10)),
+                      ]
+                  )
+              ));
+            });
+
+            return widgets;
+          },
+        ),
+      );
+
+      // --- 2. SAVE PDF TO HIDDEN CACHE DIRECTORY ---
+      final Uint8List bytes = await pdf.save();
+      final Directory tempDir = await getTemporaryDirectory();
+
+      // Clean up the customer name so it's a safe filename (remove spaces/special characters)
+      String cleanName = widget.retailer.name.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+      final File file = File('${tempDir.path}/Statement_$cleanName.pdf');
+
+      await file.writeAsBytes(bytes);
+
+      // --- 3. TRIGGER NATIVE SHARE SHEET ---
+      // We pass the file path and an optional pre-filled text message
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'Hello ${widget.retailer.name}, here is your latest account statement from Satyam Traders.',
+      );
+
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error sharing PDF: $e"), backgroundColor: Colors.red));
+      }
+    }
   }
 
   // 3. SMS
@@ -600,8 +803,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       }, Colors.orange), // Orange to stand out
                     ),
 
-                    _buildActionIcon(FontAwesomeIcons.whatsapp, "WhatsApp", () => _sendWhatsAppReminder(liveBalance), subTextColor),
-                    _buildActionIcon(Icons.sms, "SMS", () => _sendBackgroundSms(liveBalance), subTextColor),
+                    _buildActionIcon(FontAwesomeIcons.whatsapp, "Text", () => _sendWhatsAppReminder(liveBalance), subTextColor),
+                    _buildActionIcon(FontAwesomeIcons.whatsapp, "PDF", () {
+                      if (transactions.isNotEmpty) {
+                        _sharePdfViaWhatsApp(transactions);
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available to share.")));
+                      }
+                    }, subTextColor),
                   ],
                 ),
               ),

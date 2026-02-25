@@ -4,7 +4,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/models/notification_model.dart';
-
+import 'package:satyam_nursery_and_traders/models/daily_collection_model.dart';
 import '../models/item_model.dart';
 
 class DatabaseService {
@@ -494,6 +494,63 @@ class DatabaseService {
 
   Stream<DocumentSnapshot> getShopProfile() {
     return _db.collection('shops').doc(shopId).snapshots();
+  }
+
+  // Add a new daily collection to Firestore
+  Future<void> addDailyCollection({
+    required DateTime date,
+    required String collectorName,
+    required String approverName,
+    required double totalAmount,
+    required List<dynamic> details,
+    required String imageBase64,
+  }) async {
+    if (isSosMode) return;
+    await _db.collection('shops').doc(shopId).collection('daily_collections').add({
+      'date': date,
+      'collectorName': collectorName,
+      'approverName': approverName,
+      'totalAmount': totalAmount,
+      'details': details,
+      'imageBase64': imageBase64,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  // Stream to fetch the history of collections for the UI
+  Stream<List<DailyCollectionModel>> getDailyCollections() async* {
+    if (isSosMode) {
+      yield []; // Return empty in SOS mode
+    } else {
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('daily_collections')
+          .orderBy('date', descending: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => DailyCollectionModel.fromMap(doc.data(), doc.id))
+          .toList());
+    }
+  }
+
+  Future<void> updateDailyCollection({
+    required String id,
+    required DateTime newDate,
+    required List<dynamic> newDetails,
+    required double newTotalAmount,
+  }) async {
+    if (isSosMode) return;
+    await _db.collection('shops').doc(shopId).collection('daily_collections').doc(id).update({
+      'date': newDate,
+      'details': newDetails,
+      'totalAmount': newTotalAmount,
+    });
+  }
+
+  Future<void> deleteDailyCollection(String id) async {
+    if (isSosMode) return;
+    await _db.collection('shops').doc(shopId).collection('daily_collections').doc(id).delete();
   }
 
   // Updated to accept Map to fix positional argument error

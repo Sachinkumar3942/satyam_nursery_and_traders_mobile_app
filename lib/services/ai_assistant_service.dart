@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
@@ -58,6 +59,56 @@ class AIAssistantService {
         return {"error": "quota"};
       }
 
+      return null;
+    }
+  }
+
+  // --- NEW FUNCTION: Multimodal Image Scanner (Bill Numbers & Amounts ONLY) ---
+  static Future<Map<String, dynamic>?> parseCollectionImage(Uint8List imageBytes) async {
+    print("📸 [AI] Processing Collection Image (Numbers Only)...");
+    try {
+      final prompt = '''
+      You are an expert data extractor. 
+      Analyze this image of a handwritten daily collection list.
+
+      CRITICAL INSTRUCTIONS:
+      1. IGNORE ALL HINDI TEXT. Do not try to read or translate the shop names.
+      2. DYNAMIC ROWS: Scan the document line by line.
+      3. BILL NUMBERS: Each line starts with a serial number in brackets, followed by a 4-digit bill number (e.g., "(1) 2713) ..."). Extract ONLY that 4-digit bill number.
+      4. AMOUNTS: Extract the numerical amount written at the far right end of each row (e.g., "25,000/-" becomes 25000).
+      
+      Return ONLY a valid JSON object in this EXACT format:
+      {
+        "collections": [
+          {
+            "billNumber": "Extract the 4-digit number (e.g., '2713')",
+            "amount": calculated_number_only
+          }
+        ],
+        "totalAmount": total_calculated_number_at_bottom,
+        "approverName": "Extract the signature at the very bottom (e.g., 'Sachin'). If none, write 'Unknown'."
+      }
+      ''';
+
+      final content = [
+        Content.multi([
+          TextPart(prompt),
+          DataPart('image/jpeg', imageBytes),
+        ])
+      ];
+
+      print("📸 [AI] Sending to Gemma...");
+      final response = await aiModel.generateContent(content);
+
+      print("📸 [AI] Vision Replied: ${response.text}");
+
+      if (response.text != null) {
+        String cleanJson = response.text!.replaceAll('```json', '').replaceAll('```', '').trim();
+        return jsonDecode(cleanJson);
+      }
+      return null;
+    } catch (e) {
+      print("🚨 [AI VISION CRASH]: $e");
       return null;
     }
   }
