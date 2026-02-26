@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import 'package:cloud_firestore/cloud_firestore.dart';
 // Screens
 import 'package:satyam_nursery_and_traders/screens/login/login_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/home/HomeScreen.dart';
@@ -17,6 +17,10 @@ import 'package:satyam_nursery_and_traders/providers/invoice_settings_provider.d
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
+  FirebaseFirestore.instance.settings = const Settings(
+    persistenceEnabled: true,
+    cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED, // Lets it use as much local space as it needs
+  );
   await AndroidAlarmManager.initialize();
   runApp(const MyApp());
 }

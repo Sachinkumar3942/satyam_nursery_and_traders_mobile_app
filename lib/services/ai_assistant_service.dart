@@ -130,15 +130,22 @@ class AIAssistantService {
       $txHistory
       
       RULES:
-      1. Calculate a "Trust Score" from 0 to 100 based on how often they pay versus take debt.
-      2. "summary" MUST be 3 to 4 sentences long, DETAILED, and written strictly in HINGLISH (Hindi conversational words written in the English alphabet).
-         - You MUST explain exactly WHY they got this score.
-         - EXAMPLE HINGLISH STYLE: "Inhone lagatar udhaar liya hai par payment time par nahi kiya. Pichle kuch transactions mein sirf saman gaya hai, isliye inka outstanding badh raha hai. Inka record thoda risky lag raha hai."
-      3. "recommendation": Choose exactly one: "Safe", "Caution", or "High Risk".
+      1. MATHEMATICAL FORMULA FOR SCORE: 
+         - Start with a base score of 50.
+         - For every transaction where "isCredit: true" (Payment), ADD 15 points.
+         - For every transaction where "isCredit: false" (Debt), SUBTRACT 10 points.
+         - Cap the maximum score at 100, and the minimum score at 0.
+         - You MUST calculate this exact math. Do not guess or output 42.
+         
+      2. "summary" MUST be 3 to 4 sentences long, DETAILED, and written strictly in HINGLISH.
+         - You MUST explain exactly WHY they got this score based on the math above.
+         - EXAMPLE: "Inhone lagatar udhaar liya hai par payment time par nahi kiya. Pichle transactions mein sirf saman gaya hai, isliye inka score kam hai."
+         
+      3. "recommendation": Choose exactly one: "Safe" (if score > 70), "Caution" (if score 40-70), or "High Risk" (if score < 40).
       
       Return ONLY a JSON object:
       {
-        "score": number,
+        "score": calculated_number,
         "summary": "Detailed Hinglish explanation here",
         "recommendation": "string"
       }

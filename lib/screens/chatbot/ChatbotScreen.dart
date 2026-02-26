@@ -5,6 +5,7 @@ import 'package:satyam_nursery_and_traders/services/report_service.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:satyam_nursery_and_traders/services/ai_assistant_service.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 
 class ChatbotScreen extends StatefulWidget {
   const ChatbotScreen({super.key});
@@ -20,6 +21,10 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
   final stt.SpeechToText _speech = stt.SpeechToText();
   bool _isListening = false;
 
+  // --- TEXT TO SPEECH VARIABLES ---
+  final FlutterTts flutterTts = FlutterTts();
+  bool _isMuted = false; // State for the Mute Toggle
+
   final List<Map<String, dynamic>> _messages = [
     {
       'text': "Hello! I am your Smart Assistant. 🤖\n\nYou can ask me to:\n1. Add a transaction (e.g. 'Amit se 500 mila')\n2. Check balances (e.g. 'Sabse zyada udhaar kiska hai?')\n3. Analyze Risk (e.g. 'Ravi ka record kaisa hai?')",
@@ -27,6 +32,33 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     }
   ];
   bool _isTyping = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initTTS();
+  }
+
+  // --- TTS SETUP & SPEAK LOGIC ---
+  Future<void> _initTTS() async {
+    await flutterTts.setLanguage("hi-IN"); // Supports Hindi & Hinglish perfectly
+    await flutterTts.setSpeechRate(0.5);
+    await flutterTts.setPitch(1.0);
+  }
+
+  Future<void> _speak(String text) async {
+    if (_isMuted) return; // Don't speak if muted
+
+    // Clean text: Remove asterisks, hashtags, and unsupported emojis so the bot sounds natural
+    String cleanText = text.replaceAll(RegExp(r'[*#-]'), '').replaceAll(RegExp(r'[^\x00-\x7F\u0900-\u097F\s.,₹]'), '');
+    await flutterTts.speak(cleanText);
+  }
+
+  @override
+  void dispose() {
+    flutterTts.stop(); // Stop audio if user leaves the screen
+    super.dispose();
+  }
 
   // --- MICROPHONE LOGIC ---
   void _listen() async {
@@ -42,8 +74,12 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
       if (available) {
         setState(() => _isListening = true);
+
+        // Stop the bot from talking if the user interrupts it by hitting the mic
+        if (!_isMuted) flutterTts.stop();
+
         _speech.listen(
-          localeId: 'hi_IN', // Supports Hindi & Hinglish perfectly
+          localeId: 'hi_IN',
           onResult: (val) {
             setState(() {
               _controller.text = val.recognizedWords;
@@ -80,6 +116,9 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         _messages.add({'text': response, 'isUser': false});
         _isTyping = false;
       });
+
+      // Speak the generated response!
+      _speak(response);
     }
   }
 
@@ -100,12 +139,12 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
           if (name.isEmpty) return "I found the phone number ($phone), but I didn't catch the name. Please say 'Add customer Name Phone'.";
 
           await db.addRetailer(name, phone, "Added via Chat");
-          return "✅ Successfully added retailer **$name** with phone **$phone**!";
+          return "Successfully added retailer $name with phone $phone!";
         } else {
           return "I couldn't find a valid phone number. Please try: 'Add customer Name 9876543210'";
         }
       } catch (e) {
-        return "❌ Error adding retailer: $e";
+        return "Error adding retailer: $e";
       }
     }
 
@@ -115,21 +154,21 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
         var snapshot = await db.getRetailers().first;
         if (snapshot.isEmpty) return "No data available to generate a report.";
         await ReportService.generateCustomerListReport(snapshot);
-        return "📄 PDF Report generated and opened successfully!";
+        return "PDF Report generated and opened successfully!";
       } catch (e) {
-        return "❌ Failed to generate PDF: $e";
+        return "Failed to generate PDF: $e";
       }
     }
 
     // 3. HARDCODED RULE: Navigation
     if (input.contains("go to") || input.contains("open") || input.contains("show")) {
-      if (input.contains("profile")) return "To view your profile, tap the Menu icon (top right) > My Profile.";
-      if (input.contains("collection")) return "Tap the 'Collections' tab at the bottom of the screen.";
-      if (input.contains("retailer") || input.contains("list")) return "Tap the 'Retailers' tab at the bottom of the screen.";
+      if (input.contains("profile")) return "To view your profile, tap the Menu icon at the top right, then My Profile.";
+      if (input.contains("collection")) return "Tap the Collections tab at the bottom of the screen.";
+      if (input.contains("retailer") || input.contains("list")) return "Tap the Retailers tab at the bottom of the screen.";
     }
 
     // ==========================================
-    // 4. THE MAGIC: Send to Gemini! (Handles Transactions, Queries & Risk)
+    // 4. THE MAGIC: Send to Gemini!
     // ==========================================
     try {
       print("🗣️ [CHAT] User said: $input");
@@ -141,12 +180,12 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
 
       if (aiResult != null) {
         if (aiResult['error'] == 'quota') {
-          return "⚠️ Ledgorax AI is taking a rest! The daily free limit has been reached. Please add this entry manually. (Limits reset daily at 1:30 PM IST).";
+          return "Ledgorax A.I. is taking a rest! The daily free limit has been reached. Please add this entry manually.";
         }
 
         // --- 4A. HANDLE GENERAL QUESTIONS ---
         if (aiResult['intent'] == 'query') {
-          return "📊 ${aiResult['answer']}";
+          return aiResult['answer'];
         }
 
         // --- 4B. HANDLE CREDIT SCORE / RISK ANALYSIS ---
@@ -183,7 +222,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
           double newBalance = targetRetailer.balance + impact;
 
           String actionText = aiResult['isCredit'] ? "Received payment of" : "Added items worth";
-          return "✅ Success! $actionText ₹${finalAmount.toStringAsFixed(0)} to ${aiResult['retailerName']}.\n\nNew Balance: ₹${newBalance.toStringAsFixed(0)}";
+          return "Success! $actionText ₹${finalAmount.toStringAsFixed(0)} to ${aiResult['retailerName']}. New Balance is ₹${newBalance.toStringAsFixed(0)}";
         }
       }
     } catch (e) {
@@ -191,7 +230,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     }
 
     // 5. Ultimate Fallback
-    return "I didn't quite catch that. Try saying:\n• 'Khushi traders se 500 rs mila'\n• 'Sabse zyada udhaar kiska hai?'\n• 'Amit ka record kaisa hai?'";
+    return "I didn't quite catch that. Try saying: 'Khushi traders se 500 rs mila', or ask me about a credit score.";
   }
 
   @override
@@ -201,14 +240,39 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Row(
+          mainAxisSize: MainAxisSize.min, // <-- FIX 1: Tells the Row to only take the space it actually needs
           children: [
             Icon(Icons.smart_toy, size: 20),
             SizedBox(width: 8),
-            Text("Smart Assistant"),
+            Flexible( // <-- FIX 2: Prevents the text from crashing on very narrow phones
+              child: Text(
+                "Smart Assistant",
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         backgroundColor: isDark ? Colors.grey[900] : Colors.blue[900],
         foregroundColor: Colors.white,
+        actions: [
+          // --- MUTE TOGGLE ICON IN APPBAR ---
+          IconButton(
+            icon: Icon(_isMuted ? Icons.volume_off : Icons.volume_up, color: Colors.white),
+            tooltip: _isMuted ? "Unmute AI" : "Mute AI",
+            onPressed: () {
+              setState(() {
+                _isMuted = !_isMuted;
+                if (_isMuted) flutterTts.stop(); // Instantly cut off audio if muted
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(_isMuted ? "🔇 AI Voice Muted" : "🔊 AI Voice Unmuted"),
+                  duration: const Duration(seconds: 1),
+                ),
+              );
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -272,6 +336,7 @@ class _ChatbotScreenState extends State<ChatbotScreen> {
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(25), borderSide: BorderSide.none),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                       ),
+                      onSubmitted: _sendMessage,
                     ),
                   ),
                   const SizedBox(width: 8),
