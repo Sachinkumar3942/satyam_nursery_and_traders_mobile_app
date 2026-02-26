@@ -61,6 +61,7 @@ dependencies:
   path_provider: ^2.1.5
   whatsapp_share2: ^2.1.1
   flutter_tts: ^4.2.5
+  flutter_image_compress: ^2.4.0
 
 dev_dependencies:
   flutter_test:

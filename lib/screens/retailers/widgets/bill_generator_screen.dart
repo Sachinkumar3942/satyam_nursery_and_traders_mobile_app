@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
+import 'dart:typed_data';import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:whatsapp_share2/whatsapp_share2.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -210,7 +211,7 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
           _transactionDocId = await db.addTransaction(
             retailerId: widget.retailer.id, retailerName: _nameCtrl.text, amount: due.abs(),
             isCredit: due < 0, details: details, billNumber: _savedBillNumber!, customDate: _selectedDate,
-            imagePath: base64Image, isCertified: true,
+            imagePath: "", isCertified: true,
           );
           _previousDueAmount = due; // Remember this for future edits
 
@@ -224,7 +225,7 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
             amount: due.abs(),
             isCredit: due < 0,
             details: details,
-            imagePath: base64Image,
+            imagePath: "",
           );
           _previousDueAmount = due; // Update our tracker to the newest amount
         }
@@ -246,6 +247,34 @@ class _BillGeneratorScreenState extends State<BillGeneratorScreen> {
   void _onSaveClicked() async {
     bool success = await _saveTransactionCore();
     if (success) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Transaction Saved Successfully!")));
+  }
+
+  // --- NEW HEAVY COMPRESSION FUNCTION ---
+  Future<String?> compressAndEncodeImage(File originalFile) async {
+    print("🗜️ Starting heavy compression...");
+
+    try {
+      // 1. Compress the image natively
+      final Uint8List? compressedBytes = await FlutterImageCompress.compressWithFile(
+        originalFile.absolute.path,
+        minWidth: 800, // Shrinks a 4K phone photo down to 800 pixels wide
+        minHeight: 800,
+        quality: 40,   // Drops the JPEG quality to 40% (plenty readable for receipts)
+      );
+
+      if (compressedBytes != null) {
+        // 2. Check the new size before encoding
+        double sizeInKB = compressedBytes.lengthInBytes / 1024;
+        print("✅ Compressed Size: ${sizeInKB.toStringAsFixed(2)} KB");
+
+        // 3. Convert to Base64
+        String base64String = base64Encode(compressedBytes);
+        return base64String;
+      }
+    } catch (e) {
+      print("🚨 Compression Error: $e");
+    }
+    return null;
   }
 
   void _onPrintClicked() async {
