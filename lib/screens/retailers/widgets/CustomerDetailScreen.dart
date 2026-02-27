@@ -472,7 +472,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   // ==============================================================================
   // 5. SHOW PDF OPTIONS (Date Selection Logic)
   // ==============================================================================
-  void _showPdfOptions(List<TransactionModel> allTransactions) {
+  void _showPdfOptions(List<TransactionModel> allTransactions, {bool isShare = false}) { // <-- Added isShare parameter
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -486,7 +486,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               subtitle: const Text("Generate full statement"),
               onTap: () {
                 Navigator.pop(context);
-                _generatePdf(allTransactions); // Generate with all data
+                // --- NEW LOGIC: Print vs Share ---
+                if (isShare) {
+                  _sharePdfViaWhatsApp(allTransactions);
+                } else {
+                  _generatePdf(allTransactions);
+                }
               },
             ),
             const Divider(),
@@ -524,7 +529,12 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   }).toList();
 
                   if (filteredList.isNotEmpty) {
-                    _generatePdf(filteredList);
+                    // --- NEW LOGIC: Print vs Share for Filtered Data ---
+                    if (isShare) {
+                      _sharePdfViaWhatsApp(filteredList);
+                    } else {
+                      _generatePdf(filteredList);
+                    }
                   } else {
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -546,7 +556,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       ),
     );
   }
-
   // ==============================================================================
   // 6. NEW: DOCUMENT SELECTION DIALOG (Bill / Chalan)
   // ==============================================================================
@@ -806,7 +815,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "Text", () => _sendWhatsAppReminder(liveBalance), subTextColor),
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "PDF", () {
                       if (transactions.isNotEmpty) {
-                        _sharePdfViaWhatsApp(transactions);
+                        _showPdfOptions(transactions, isShare: true);
                       } else {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available to share.")));
                       }

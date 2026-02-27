@@ -7,6 +7,7 @@ import 'package:satyam_nursery_and_traders/services/ai_assistant_service.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
 import 'package:satyam_nursery_and_traders/models/daily_collection_model.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 
 class DailyCollectionScreen extends StatefulWidget {
   const DailyCollectionScreen({super.key});
@@ -99,26 +100,45 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
 
     try {
       final db = Provider.of<DatabaseService>(context, listen: false);
-      String base64Image = base64Encode(_imageBytes!);
 
+      // --- THE FIX: CRUSH THE IMAGE BEFORE ENCODING ---
+      print("🗜️ Compressing image...");
+      Uint8List compressedBytes = await FlutterImageCompress.compressWithList(
+        _imageBytes!,
+        minWidth: 800,  // Shrink the physical dimensions
+        minHeight: 800,
+        quality: 40,    // Drop the quality to 40%
+      );
+
+      // Encode the tiny compressed image instead of the massive raw image!
+      String safeBase64Image = base64Encode(compressedBytes);
+
+      // Optional: Print the size to your console to prove it worked
+      print("✅ Safe Base64 Size: ${(safeBase64Image.length / 1024).toStringAsFixed(2)} KB");
+
+      // Save everything to Firestore
       await db.addDailyCollection(
         date: DateTime.now(),
         collectorName: collectorName,
         approverName: _extractedData!['approverName'] ?? 'Unknown',
         totalAmount: (_extractedData!['totalAmount'] as num).toDouble(),
         details: _extractedData!['collections'] ?? [],
-        imageBase64: base64Image,
+        imageBase64: safeBase64Image, // Save the tiny image!
       );
 
+      // Clear the scanner UI
       setState(() {
         _imageBytes = null;
         _extractedData = null;
         _isLoading = false;
       });
 
-      if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("✅ Collection Saved Successfully!")));
+      if(mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("✅ Collection Saved Successfully!")));
+      }
     } catch (e) {
       setState(() => _isLoading = false);
+      print("Save Error: $e");
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Failed to save: $e")));
     }
   }
