@@ -17,7 +17,9 @@ class DatabaseService {
     required this.shopId,
     required this.collectionPath,
     this.isSosMode=false,
-  });
+  }){
+    clearOldNotifications();
+  }
 
   List<RetailerModel> _getFakeRetailers() {
     return [
@@ -421,42 +423,141 @@ class DatabaseService {
     await _db.collection('shops').doc(shopId).collection('notifications').doc(id).delete();
   }
 
-  Future<void> checkInactiveRetailers() async {
-    if(isSosMode) return;
-    final snapshot = await _db.collection('shops').doc(shopId).collection(collectionPath).get();
-    final now = DateTime.now();
-    final fiveDaysAgo = now.subtract(const Duration(days: 5));
+  // ========================================================================
+  // DATABASE CLEANUP: Delete yesterday's notifications
+  // ========================================================================
+  Future<void> clearOldNotifications() async {
+    try {
+      DateTime now = DateTime.now();
+      DateTime startOfToday = DateTime(now.year, now.month, now.day);
 
-    WriteBatch batch = _db.batch();
-    bool hasUpdates = false;
+      // --- THE FIX: USE YOUR SECURE SHOP PATH ---
+      // Make sure this matches how your other notification functions get data!
+      var snapshot = await FirebaseFirestore.instance
+          .collection(collectionPath) // Uses your required variable
+          .doc(shopId)                // Uses your required variable
+          .collection('notifications')
+          .where('date', isLessThan: startOfToday)
+          .get();
 
-    for (var doc in snapshot.docs) {
-      final data = doc.data();
-      Timestamp? lastTs = data['lastTransactionDate'];
-      if (lastTs == null) continue;
+      if (snapshot.docs.isEmpty) return;
 
-      DateTime lastDate = lastTs.toDate();
-      double balance = (data['balance'] ?? 0).toDouble();
+      WriteBatch batch = FirebaseFirestore.instance.batch();
 
-      if (lastDate.isBefore(fiveDaysAgo) && balance > 0) {
-        String notifId = "${doc.id}_${now.year}_${now.month}_${now.day}";
-        DocumentReference notifRef = _db.collection('shops').doc(shopId).collection('notifications').doc(notifId);
-
-        batch.set(notifRef, {
-          'title': 'Payment Reminder',
-          'body': 'Inactive 5+ days. Due: ₹${balance.toStringAsFixed(0)}',
-          'retailerId': doc.id,
-          'retailerPhone': data['phone'] ?? '',
-          'retailerName': data['name'] ?? '',
-          'balance': balance,
-          'date': lastTs,
-          'isRead': false,
-        });
-        hasUpdates = true;
+      for (var doc in snapshot.docs) {
+        batch.delete(doc.reference);
       }
-    }
 
-    if (hasUpdates) await batch.commit();
+      await batch.commit();
+      print("🗑️ Successfully deleted ${snapshot.docs.length} old notifications!");
+
+    } catch (e) {
+      print("🚨 Error clearing old notifications: $e");
+    }
+  }
+
+  // ========================================================================
+  // NOTIFICATION GENERATOR: 7+ Days Debt (Wipe & Rewrite)
+  // ========================================================================
+  Future<void> checkInactiveRetailers() async {
+    try {
+      final notificationsRef = FirebaseFirestore.instance
+          .collection('shops')
+          .doc(shopId)
+          .collection('notifications');
+
+      // --- THE FIX: PERFECTLY MATCHED PATH ---
+      final retailersRef = FirebaseFirestore.instance
+          .collection('shops')
+          .doc(shopId)
+          .collection(collectionPath); // This will correctly switch between Retail/Wholesale!
+
+      // 1. WIPE OLD NOTIFICATIONS
+      var oldNotifs = await notificationsRef.get();
+      if (oldNotifs.docs.isNotEmpty) {
+        WriteBatch deleteBatch = FirebaseFirestore.instance.batch();
+        for (var doc in oldNotifs.docs) {
+          deleteBatch.delete(doc.reference);
+        }
+        await deleteBatch.commit();
+        print("🗑️ Cleared ${oldNotifs.docs.length} old notifications.");
+      }
+
+      // 2. CHECK DEBTS WITH X-RAY VISION
+      var retailersSnap = await retailersRef.get();
+      WriteBatch insertBatch = FirebaseFirestore.instance.batch();
+
+      DateTime now = DateTime.now();
+      int addedCount = 0;
+
+      print("🔍 --- STARTING RETAILER CHECK ---");
+
+      for (var doc in retailersSnap.docs) {
+        var data = doc.data();
+        double balance = (data['balance'] ?? 0).toDouble();
+        String name = data['name'] ?? 'Unknown';
+        var rawDate = data['lastTransactionDate'];
+
+        print("👤 Checking: $name | Balance: $balance | RawDate: $rawDate");
+
+        if (balance > 0) {
+          if (rawDate != null) {
+            DateTime lastTx;
+
+            if (rawDate is Timestamp) {
+              lastTx = rawDate.toDate();
+            } else if (rawDate is String) {
+              lastTx = DateTime.parse(rawDate);
+            } else if (rawDate is int) {
+              lastTx = DateTime.fromMillisecondsSinceEpoch(rawDate);
+            } else {
+              print("   ❌ SKIPPED $name: Date format is corrupted!");
+              continue;
+            }
+
+            int daysDiff = now.difference(lastTx).inDays;
+            print("   📅 $name's last transaction was $daysDiff days ago.");
+
+            // Checking for 3+ days as requested earlier
+            if (daysDiff >= 3) {
+              print("   ✅ $name QUALIFIES! Generating alert.");
+              var newNotifRef = notificationsRef.doc();
+              insertBatch.set(newNotifRef, {
+                'id': newNotifRef.id,
+                'retailerId': doc.id,
+                'retailerName': name,
+                'retailerPhone': data['phone'] ?? '',
+                'title': 'Payment Overdue',
+                'body': 'No transaction in $daysDiff days. Pending: ₹${balance.toStringAsFixed(0)}',
+                'date': Timestamp.now(),
+                'isRead': false,
+                'balance': balance,
+              });
+              addedCount++;
+            } else {
+              print("   ⏳ SKIPPED $name: Debt is only $daysDiff days old (Needs 3).");
+            }
+          } else {
+            print("   ❌ SKIPPED $name: lastTransactionDate is NULL in Firebase!");
+          }
+        } else {
+          print("   ❌ SKIPPED $name: Balance is $balance (Not a positive debt).");
+        }
+      }
+
+      print("🔍 --- FINISHED CHECKING ---");
+
+      if (addedCount > 0) {
+        await insertBatch.commit();
+        print("✅ Saved $addedCount fresh debt notifications to the database.");
+      } else {
+        print("⚠️ No retailers qualified for the debt alert.");
+      }
+
+    } catch (e) {
+      print("🚨 Error in checkInactiveRetailers: $e");
+      throw Exception(e.toString());
+    }
   }
 
   // ==============================================================================

@@ -67,26 +67,23 @@ class AIAssistantService {
   static Future<Map<String, dynamic>?> parseCollectionImage(Uint8List imageBytes) async {
     print("📸 [AI] Processing Collection Image (Numbers Only)...");
     try {
-      final prompt = '''
-      You are an expert data extractor. 
-      Analyze this image of a handwritten daily collection list.
+      final String prompt = '''
+      You are an expert OCR accounting system for an Indian hardware shop. 
+      Read this daily collection slip and extract the data strictly into JSON format.
 
-      CRITICAL INSTRUCTIONS:
-      1. IGNORE ALL HINDI TEXT. Do not try to read or translate the shop names.
-      2. DYNAMIC ROWS: Scan the document line by line.
-      3. BILL NUMBERS: Each line starts with a serial number in brackets, followed by a 4-digit bill number (e.g., "(1) 2713) ..."). Extract ONLY that 4-digit bill number.
-      4. AMOUNTS: Extract the numerical amount written at the far right end of each row (e.g., "25,000/-" becomes 25000).
-      
-      Return ONLY a valid JSON object in this EXACT format:
+      CRITICAL RULES:
+      1. ONLY extract numbers you can physically see with 100% certainty. 
+      2. DO NOT GUESS or calculate numbers yourself. If a number is blurry or unreadable, skip it.
+      3. Pay close attention to Indian handwriting styles (e.g., commas in lakhs: 1,00,000).
+      4. Do not include any markdown, explanations, or extra text. ONLY return valid JSON.
+
+      Format required:
       {
+        "approverName": "Name or 'Unknown'",
         "collections": [
-          {
-            "billNumber": "Extract the 4-digit number (e.g., '2713')",
-            "amount": calculated_number_only
-          }
+           {"billNo": "1234", "amount": 5000}
         ],
-        "totalAmount": total_calculated_number_at_bottom,
-        "approverName": "Extract the signature at the very bottom (e.g., 'Sachin'). If none, write 'Unknown'."
+        "totalAmount": 5000
       }
       ''';
 

@@ -20,8 +20,6 @@ class NotificationScreen extends StatelessWidget {
 
     String dateStr = DateFormat('dd MMM yyyy').format(notif.date);
 
-    // (We don't need notifTitle here for the WhatsApp message, so I removed it from here)
-
     String message = "Namaste $name! Yeh Satyam Nursery ki taraf se ek reminder hai. "
         "$dateStr se aapse koi transactions nahi hui hai. "
         "Aapki bakaya rashi ₹${notif.balance.toStringAsFixed(0)} hai. "
@@ -72,21 +70,24 @@ class NotificationScreen extends StatelessWidget {
         builder: (context, snapshot) {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
 
-          if (snapshot.data!.isEmpty) {
+          // --- WE REMOVED THE FILTER. JUST USE THE RAW DATA! ---
+          final notificationsList = snapshot.data!;
+
+          if (notificationsList.isEmpty) {
             return const Center(child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(Icons.notifications_off, size: 64, color: Colors.grey),
                 SizedBox(height: 10),
-                Text("No new alerts", style: TextStyle(color: Colors.grey)),
+                Text("No pending debt alerts", style: TextStyle(color: Colors.grey)),
               ],
             ));
           }
 
           return ListView.builder(
-            itemCount: snapshot.data!.length,
+            itemCount: notificationsList.length,
             itemBuilder: (context, index) {
-              final notif = snapshot.data![index];
+              final notif = notificationsList[index];
               String retailerName = (notif.retailerName.isNotEmpty) ? notif.retailerName : "Customer";
               String displayTitle = "${notif.title} for $retailerName";
 
@@ -119,7 +120,6 @@ class NotificationScreen extends StatelessWidget {
                       backgroundColor: Colors.red[100],
                       child: const Icon(Icons.warning, color: Colors.red),
                     ),
-                    // --- USING THE VARIABLE DEFINED ABOVE ---
                     title: Text(displayTitle, style: TextStyle(fontWeight: notif.isRead ? FontWeight.normal : FontWeight.bold)),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

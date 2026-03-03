@@ -24,7 +24,7 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
 
   Future<void> _pickAndProcessImage(ImageSource source) async {
     try {
-      final XFile? image = await _picker.pickImage(source: source, imageQuality: 50);
+      final XFile? image = await _picker.pickImage(source: source, imageQuality: 95);
       if (image == null) return;
 
       final bytes = await image.readAsBytes();

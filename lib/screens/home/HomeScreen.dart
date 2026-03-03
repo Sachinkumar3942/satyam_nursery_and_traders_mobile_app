@@ -213,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (snapshot.hasData) {
                   unreadCount = snapshot.data!.where((n) => !n.isRead).length;
                 }
+
                 return IconButton(
                   onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationScreen())),
                   icon: Badge(
