@@ -13,6 +13,7 @@ class TransactionModel {
   final String billNumber;
   final DateTime date;
   final String imagePath;
+  final double runningBalance;
 
   TransactionModel({
     required this.id,
@@ -27,6 +28,7 @@ class TransactionModel {
     required this.billNumber,
     required this.date,
     this.imagePath = '',
+    required this.runningBalance,
   });
 
   // Convert Firebase Document to Dart Object
@@ -45,6 +47,7 @@ class TransactionModel {
       billNumber: data['billNumber'] ?? '',
       date: (data['date'] as Timestamp?)?.toDate() ?? DateTime.now(),
       imagePath: data['imagePath'] ?? '',
+      runningBalance: (data['runningBalance'] ?? 0).toDouble(),
     );
   }
 
@@ -62,6 +65,7 @@ class TransactionModel {
       'billNumber': billNumber,
       'date': date,
       'imagePath': imagePath,
+      'runningBalance': runningBalance,
     };
   }
 }

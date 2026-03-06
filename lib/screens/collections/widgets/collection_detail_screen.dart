@@ -128,6 +128,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                           billNumber: billCtrl.text,
                           date: selectedDate,
                           imagePath: _currentTransaction.imagePath, // Keep existing image
+                          runningBalance: _currentTransaction.runningBalance,
                         );
                       });
                       Navigator.pop(ctx);
