@@ -142,9 +142,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final List<Widget> pages = [
       _buildHomeBody(context),
+      const RetailerScreen(),
       const CollectionScreen(),
       const ItemsScreen(),
-      const RetailerScreen(),
     ];
 
     bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -356,9 +356,9 @@ class _HomeScreenState extends State<HomeScreen> {
         elevation: 10,
         items: [
           const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: "Dashboard"),
+          BottomNavigationBarItem(icon: const Icon(Icons.people_alt_rounded), label: "${appMode.entityName}s"),
           const BottomNavigationBarItem(icon: Icon(Icons.account_balance_wallet_rounded), label: "Collections"),
           const BottomNavigationBarItem(icon: Icon(Icons.inventory), label: "Items"),
-          BottomNavigationBarItem(icon: const Icon(Icons.people_alt_rounded), label: "${appMode.entityName}s"),
         ],
       ),
     );
@@ -442,8 +442,13 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (context, snapshot) {
                 if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
                 if (snapshot.data!.isEmpty) return Center(child: Text("No ${appMode.entityName.toLowerCase()}s yet."));
+                final retailers = List<RetailerModel>.from(snapshot.data!);
+                retailers.sort((a, b) {
+                  DateTime dateA = a.updatedAt ?? a.lastTransactionDate ?? DateTime(2000);
+                  DateTime dateB = b.updatedAt ?? b.lastTransactionDate ?? DateTime(2000);
+                  return dateB.compareTo(dateA);
+                });
 
-                final retailers = snapshot.data!;
                 return ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,

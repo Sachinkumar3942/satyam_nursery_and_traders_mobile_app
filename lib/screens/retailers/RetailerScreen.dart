@@ -24,6 +24,13 @@ class RetailerScreen extends StatefulWidget {
 class _RetailerScreenState extends State<RetailerScreen> {
   String _searchQuery = "";
 
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
   // --- HELPER: Launch WhatsApp ---
   void _launchWhatsApp(String phone, double amount, String name) async {
     String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
@@ -298,6 +305,7 @@ class _RetailerScreenState extends State<RetailerScreen> {
                           border: Border.all(color: Colors.grey.shade300),
                         ),
                         child: TextField(
+                          controller: _searchController,
                           onChanged: (val) => setState(() => _searchQuery = val),
                           style: TextStyle(color: isDark ? Colors.white : Colors.black),
                           decoration: InputDecoration(
@@ -305,6 +313,16 @@ class _RetailerScreenState extends State<RetailerScreen> {
                             hintText: "Search ${appMode.entityName}",
                             hintStyle: TextStyle(color: Colors.grey[500], fontSize: 14),
                             prefixIcon: Icon(Icons.search, color: primaryColor),
+                            suffixIcon: _searchQuery.isNotEmpty
+                                ? IconButton(
+                              icon: const Icon(Icons.clear, color: Colors.grey, size: 20),
+                              onPressed: () {
+                                _searchController.clear(); // Clears the UI
+                                FocusScope.of(context).unfocus(); // Hides keyboard
+                                setState(() => _searchQuery = ""); // Resets the list
+                              },
+                            )
+                                : null,
                             border: InputBorder.none,
                             contentPadding: const EdgeInsets.symmetric(vertical: 10),
                           ),

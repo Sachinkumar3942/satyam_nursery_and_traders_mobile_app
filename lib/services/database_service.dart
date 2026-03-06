@@ -213,6 +213,7 @@ class DatabaseService {
     batch.update(retailerRef, {
       'balance': FieldValue.increment(impact),
       'lastTransactionDate': customDate ?? FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp()
     });
 
     await batch.commit();

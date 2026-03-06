@@ -9,6 +9,7 @@ class RetailerModel {
   final String imagePath; // Optional: URL from storage
   final double balance; // Positive = You Get, Negative = You Give
   final DateTime createdAt;
+  final DateTime? updatedAt;
   final DateTime? lastTransactionDate;
 
   RetailerModel({
@@ -20,6 +21,7 @@ class RetailerModel {
     this.imagePath = '',
     this.balance = 0.0,
     required this.createdAt,
+    this.updatedAt,
     this.lastTransactionDate,
   });
 
@@ -34,6 +36,7 @@ class RetailerModel {
       imagePath: data['imagePath'] ?? '',
       balance: (data['balance'] ?? 0).toDouble(),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      updatedAt: (data['updatedAt'] as Timestamp?)?.toDate(),
       lastTransactionDate: (data['lastTransactionDate'] as Timestamp?)?.toDate(),
     );
   }
