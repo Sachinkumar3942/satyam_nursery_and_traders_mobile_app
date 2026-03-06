@@ -235,7 +235,8 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
 
       endDrawer: Drawer(
-        child: Column(
+        child: ListView(
+          padding: EdgeInsets.zero,
           children: [
             // Drawer Header
             StreamBuilder<DocumentSnapshot>(

@@ -195,7 +195,7 @@ class DatabaseService {
     batch.set(transRef, {
       'retailerId': retailerId,
       'retailerName': retailerName,
-      'category': collectionPath, // <--- SAVES MODE ('retailers' or 'customers')
+      'category': collectionPath,
       'providerName': providerName ?? 'Satyam',
       'amount': amount,
       'isCredit': isCredit,
@@ -217,10 +217,9 @@ class DatabaseService {
     });
 
     await batch.commit();
-    return transRef.id; // Returns the ID so the UI can track it!
+    return transRef.id;
   }
 
-  // --- NEW FUNCTION: Only used by the Bill Generator Screen to ensure safe Revert & Reapply math ---
   Future<void> updateBillTransaction({
     required String transactionId,
     required String retailerId,
