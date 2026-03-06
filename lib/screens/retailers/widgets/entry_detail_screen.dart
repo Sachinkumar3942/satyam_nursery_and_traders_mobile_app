@@ -535,8 +535,7 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                             billNumber: billCtrl.text,
                             date: selectedDate,
                             imagePath: uploadedImageString ?? widget.transaction.imagePath,
-                            providerName: widget.transaction.providerName,
-                            runningBalance: widget.transaction.runningBalance
+                            providerName: widget.transaction.providerName
                         );
                         Navigator.pop(context, updatedTransaction);
                       }

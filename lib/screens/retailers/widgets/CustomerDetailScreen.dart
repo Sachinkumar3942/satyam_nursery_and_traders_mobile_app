@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/models/transaction_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
@@ -608,58 +607,17 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     );
   }
 
-  // --- PAGINATION STATE VARIABLES ---
-  List<TransactionModel> _transactions = [];
-  DocumentSnapshot? _lastDoc;
-  bool _isLoadingMore = false;
-  bool _hasMore = true;
-  final ScrollController _scrollController = ScrollController();
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchTransactions(); // Load first 20 on boot
-
-    // Listen to scrolling. When we hit the bottom, load 20 more!
-    _scrollController.addListener(() {
-      if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 50) {
-        _fetchTransactions();
-      }
-    });
-  }
-
-  Future<void> _fetchTransactions({bool refresh = false}) async {
-    if (refresh) {
-      _lastDoc = null;
-      _transactions.clear();
-      _hasMore = true;
-    }
-    if (!_hasMore || _isLoadingMore) return;
-
-    setState(() => _isLoadingMore = true);
-    final db = Provider.of<DatabaseService>(context, listen: false);
-
-    final result = await db.getPaginatedTransactions(widget.retailer.id, startAfterDocument: _lastDoc, limit: 20);
-
-    setState(() {
-      _transactions.addAll(result['transactions'] as List<TransactionModel>);
-      _lastDoc = result['lastDocument'];
-      _isLoadingMore = false;
-      // If Firebase returns less than 20, we have reached the end of their history
-      if ((result['transactions'] as List).length < 20) _hasMore = false;
-    });
-  }
-
   // ==============================================================================
   // BUILD METHOD
   // ==============================================================================
   @override
   Widget build(BuildContext context) {
     final dbService = Provider.of<DatabaseService>(context, listen: false);
-    final appMode = Provider.of<AppModeProvider>(context);
+    final appMode = Provider.of<AppModeProvider>(context); // Listen to mode
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
+    // Check if Retail Mode
     final bool canCreateBill = !appMode.isWholesale;
 
     final scaffoldColor = theme.scaffoldBackgroundColor;
@@ -674,20 +632,27 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     final greenText = isDark ? Colors.greenAccent : Colors.green[800];
     final redText = isDark ? Colors.redAccent : Colors.red[800];
 
-    // THE UPGRADE: Now we only listen to 1 single document (the profile) instead of the whole list
-    return StreamBuilder<DocumentSnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('shops')
-          .doc(dbService.shopId)
-          .collection(dbService.collectionPath)
-          .doc(widget.retailer.id)
-          .snapshots(),
+    return StreamBuilder<List<TransactionModel>>(
+      stream: dbService.getTransactions(widget.retailer.id),
       builder: (context, snapshot) {
+        if (snapshot.hasError) return Scaffold(appBar: AppBar(), body: Center(child: Text("Error: ${snapshot.error}")));
+        if (snapshot.connectionState == ConnectionState.waiting) return Scaffold(appBar: AppBar(), body: const Center(child: CircularProgressIndicator()));
 
-        // Grab the Live Balance dynamically from the profile
-        double liveBalance = widget.retailer.balance;
-        if (snapshot.hasData && snapshot.data!.exists) {
-          liveBalance = (snapshot.data!.data() as Map<String, dynamic>)['balance']?.toDouble() ?? 0.0;
+        final transactions = snapshot.data ?? [];
+
+        double liveBalance = 0;
+        for (var t in transactions) {
+          if (t.isCredit) liveBalance -= t.amount;
+          else liveBalance += t.amount;
+        }
+
+        List<double> rowBalances = [];
+        double tempBal = liveBalance;
+
+        for (var item in transactions) {
+          rowBalances.add(tempBal);
+          if (item.isCredit) tempBal += item.amount;
+          else tempBal -= item.amount;
         }
 
         return Scaffold(
@@ -702,7 +667,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
             titleSpacing: 0,
             title: InkWell(
               onTap: () {
-                Navigator.push(context, MaterialPageRoute(builder: (context) => CustomerProfileScreen(retailer: widget.retailer)));
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => CustomerProfileScreen(retailer: widget.retailer)),
+                );
               },
               child: Row(
                 children: [
@@ -719,7 +687,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(widget.retailer.name, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                        Text(
+                          widget.retailer.name,
+                          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         const Text("View settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
                       ],
                     ),
@@ -728,26 +700,34 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               ),
             ),
             actions: [
-              IconButton(icon: const Icon(Icons.call, color: Colors.white), onPressed: () => _makePhoneCall(widget.retailer.phone)),
+              IconButton(
+                icon: const Icon(Icons.call, color: Colors.white),
+                onPressed: () => _makePhoneCall(widget.retailer.phone),
+              ),
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 onSelected: (value) async {
                   if (value == 'fix') {
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Recalculating... please wait")));
                     await dbService.recalculateBalance(widget.retailer.id);
-                    _fetchTransactions(refresh: true); // Reload UI after fix
-                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Balance synchronized successfully!")));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Balance synchronized successfully!")));
+                    }
                   }
                 },
-                itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'fix', child: Row(children: [Icon(Icons.build_circle, color: Colors.orange), SizedBox(width: 8), Text("Fix/Recalculate Balance")])),
-                ],
+                itemBuilder: (BuildContext context) {
+                  return [
+                    const PopupMenuItem<String>(
+                      value: 'fix',
+                      child: Row(children: [Icon(Icons.build_circle, color: Colors.orange), SizedBox(width: 8), Text("Fix/Recalculate Balance")]),
+                    ),
+                  ];
+                },
               ),
             ],
           ),
           body: Column(
             children: [
-              // --- HEADER CARD ---
               Container(
                 color: appBarColor,
                 padding: const EdgeInsets.only(bottom: 20, left: 16, right: 16),
@@ -759,13 +739,26 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Flexible(child: Text(liveBalance >= 0 ? "You will get" : "You will give", style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: textColor), overflow: TextOverflow.ellipsis)),
+                          Flexible(
+                            child: Text(
+                              liveBalance >= 0 ? "You will get" : "You will give",
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: textColor),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                           const SizedBox(width: 8),
                           Flexible(
                             flex: 2,
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
-                              child: Text("₹ ${_currencyFormat.format(liveBalance.abs())}", style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: liveBalance >= 0 ? Colors.red : Colors.green)),
+                              child: Text(
+                                "₹ ${_currencyFormat.format(liveBalance.abs())}",
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: liveBalance >= 0 ? Colors.red : Colors.green,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -773,8 +766,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       const Divider(height: 24),
                       InkWell(
                         onTap: () async {
-                          DateTime? picked = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime.now(), lastDate: DateTime(2100));
-                          if (picked != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Reminder set for ${DateFormat('dd MMM').format(picked)}")));
+                          DateTime? picked = await showDatePicker(
+                              context: context, initialDate: DateTime.now(), firstDate: DateTime.now(), lastDate: DateTime(2100));
+                          if (picked != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Reminder set for ${DateFormat('dd MMM').format(picked)}")));
+                          }
                         },
                         child: Row(
                           children: [
@@ -790,7 +786,6 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 ),
               ),
 
-              // --- ACTION BUTTONS ---
               Container(
                 color: cardColor,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -798,51 +793,52 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     _buildActionIcon(Icons.picture_as_pdf, "Report", () {
-                      if (_transactions.isNotEmpty) _showPdfOptions([]);
-                      else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+                      if (transactions.isNotEmpty) {
+                        _showPdfOptions(transactions);
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+                      }
                     }, subTextColor),
+
+                    // --- NEW CREATE DOC BUTTON ---
                     Opacity(
                       opacity: canCreateBill ? 1.0 : 0.4,
                       child: _buildActionIcon(Icons.receipt_long, "Create Doc", () {
-                        if (canCreateBill) _showDocSelectionDialog();
-                        else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Switch to Retail Mode to create Bills")));
-                      }, Colors.orange),
+                        if (canCreateBill) {
+                          _showDocSelectionDialog();
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Switch to Retail Mode to create Bills")));
+                        }
+                      }, Colors.orange), // Orange to stand out
                     ),
+
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "Text", () => _sendWhatsAppReminder(liveBalance), subTextColor),
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "PDF", () {
-                      if (_transactions.isNotEmpty) _showPdfOptions([], isShare: true);
-                      else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available to share.")));
+                      if (transactions.isNotEmpty) {
+                        _showPdfOptions(transactions, isShare: true);
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available to share.")));
+                      }
                     }, subTextColor),
                   ],
                 ),
               ),
               const SizedBox(height: 8),
 
-              // --- THE PAGINATED LIST VIEW ---
               Expanded(
-                child: _transactions.isEmpty && _isLoadingMore
-                    ? const Center(child: CircularProgressIndicator())
-                    : _transactions.isEmpty
+                child: transactions.isEmpty
                     ? Center(child: Text("No entries yet.", style: TextStyle(color: subTextColor)))
                     : ListView.builder(
-                  controller: _scrollController, // <--- ATTACHES THE SCROLLER
-                  itemCount: _transactions.length + (_hasMore ? 1 : 0),
+                  itemCount: transactions.length,
                   itemBuilder: (context, index) {
-
-                    if (index == _transactions.length) {
-                      return const Padding(padding: EdgeInsets.all(16.0), child: Center(child: CircularProgressIndicator()));
-                    }
-
-                    final item = _transactions[index];
-
-                    // THE MAGIC: Just read the pre-calculated balance!
-                    final double displayRowBal = item.runningBalance;
+                    final item = transactions[index];
+                    final double displayRowBal = rowBalances[index];
 
                     bool showHeader = false;
                     if (index == 0) {
                       showHeader = true;
                     } else {
-                      final prevDate = _transactions[index - 1].date;
+                      final prevDate = transactions[index - 1].date;
                       if (!DateUtils.isSameDay(prevDate, item.date)) showHeader = true;
                     }
 
@@ -861,10 +857,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                           ),
                         InkWell(
                           onTap: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (context) => EntryDetailScreen(transaction: item, customerName: widget.retailer.name))).then((_) {
-                              // Refresh list automatically when coming back from Edit screen!
-                              _fetchTransactions(refresh: true);
-                            });
+                            Navigator.push(context, MaterialPageRoute(builder: (context) => EntryDetailScreen(transaction: item, customerName: widget.retailer.name)));
                           },
                           child: Container(
                             color: cardColor,
@@ -878,7 +871,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                     children: [
                                       Text(DateFormat('dd MMM • hh:mm a').format(item.date), style: TextStyle(fontSize: 12, color: subTextColor)),
                                       const SizedBox(height: 4),
-                                      Text("Bal. ₹ ${_currencyFormat.format(displayRowBal.abs())} ${displayRowBal >= 0 ? 'Dr' : 'Cr'}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
+                                      Text("Bal. ₹ ${_currencyFormat.format(displayRowBal)}", style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: textColor)),
                                       const SizedBox(height: 4),
                                       Text(
                                           item.details.isEmpty ? (item.billNumber.isNotEmpty ? "Bill: ${item.billNumber}" : "Cash") : item.details,
@@ -892,10 +885,14 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                                 const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(color: item.isCredit ? greenBg : redBg, borderRadius: BorderRadius.circular(4)),
+                                  decoration: BoxDecoration(
+                                    color: item.isCredit ? greenBg : redBg,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
-                                    child: Text("₹ ${_currencyFormat.format(item.amount)}", style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
+                                    child: Text("₹ ${_currencyFormat.format(item.amount)}",
+                                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: item.isCredit ? greenText : redText)),
                                   ),
                                 ),
                               ],
@@ -919,7 +916,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       children: [
                         Expanded(
                           child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD32F2F), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFFD32F2F),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                             onPressed: () => _showAddEntryDialog(context, dbService, false),
                             child: const Text("YOU GAVE ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                           ),
@@ -927,7 +927,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF388E3C), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF388E3C),
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6))),
                             onPressed: () => _showAddEntryDialog(context, dbService, true),
                             child: const Text("YOU GOT ₹", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
                           ),
@@ -1056,15 +1059,20 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                 // SAVE BUTTON
                 ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: isCredit ? Colors.green : Colors.red),
+                    // 2. DISABLE BUTTON IF PROCESSING
                     onPressed: isProcessing ? null : () async {
                       if(amountCtrl.text.isNotEmpty) {
+
+                        // 3. START 30s TIMER IMMEDIATELY
                         startCooldown();
+
                         try {
                           String? base64Image;
                           if(selectedImage!=null) {
                             List<int> bytes = await selectedImage!.readAsBytes();
                             base64Image = base64Encode(bytes);
                           }
+
                           await db.addTransaction(
                               retailerId: widget.retailer.id,
                               retailerName: widget.retailer.name,

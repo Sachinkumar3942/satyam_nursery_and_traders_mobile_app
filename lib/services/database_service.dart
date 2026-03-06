@@ -30,8 +30,8 @@ class DatabaseService {
 
   List<TransactionModel> _getFakeTransactions(String? specificRetailerId) {
     List<TransactionModel> fakeList = [
-      TransactionModel(id: 'sos_t1', retailerId: 'sos_1', retailerName: 'Rahul Traders', category: collectionPath, amount: 2500, isCredit: false, details: '10x Cement Bags', billNumber: 'B-101', date: DateTime.now().subtract(const Duration(days: 1)), imagePath: '', isCertified: true, providerName: 'Satyam', runningBalance: 5000),
-      TransactionModel(id: 'sos_t2', retailerId: 'sos_2', retailerName: 'Amit Store', category: collectionPath, amount: 1500, isCredit: true, details: 'Cash Received', billNumber: '', date: DateTime.now().subtract(const Duration(days: 2)), imagePath: '', isCertified: true, providerName: 'Satyam', runningBalance: -2500),
+      TransactionModel(id: 'sos_t1', retailerId: 'sos_1', retailerName: 'Rahul Traders', category: collectionPath, amount: 2500, isCredit: false, details: '10x Cement Bags', billNumber: 'B-101', date: DateTime.now().subtract(const Duration(days: 1)), imagePath: '', isCertified: true, providerName: 'Satyam'),
+      TransactionModel(id: 'sos_t2', retailerId: 'sos_2', retailerName: 'Amit Store', category: collectionPath, amount: 1500, isCredit: true, details: 'Cash Received', billNumber: '', date: DateTime.now().subtract(const Duration(days: 2)), imagePath: '', isCertified: true, providerName: 'Satyam'),
     ];
     if (specificRetailerId != null) return fakeList.where((t) => t.retailerId == specificRetailerId).toList();
     return fakeList;
@@ -174,7 +174,7 @@ class DatabaseService {
     }
   }
 
-  // --- ENTERPRISE O(1) ADD TRANSACTION ---
+  // --- UPDATED: Now returns a Future<String> containing the generated Document ID! ---
   Future<String> addTransaction({
     required String retailerId,
     required String retailerName,
@@ -185,82 +185,39 @@ class DatabaseService {
     DateTime? customDate,
     String? providerName,
     String? imagePath,
-    bool isCertified = false,
+    bool isCertified=false,
   }) async {
-    if (isSosMode) return 'sos_dummy_id';
+    if(isSosMode) return 'sos_dummy_id';
+    WriteBatch batch = _db.batch();
 
-    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
 
-    await _db.runTransaction((transaction) async {
-      DocumentSnapshot retailerDoc = await transaction.get(retailerRef);
-      if (!retailerDoc.exists) throw Exception("Customer not found!");
-
-      Map<String, dynamic> data = retailerDoc.data() as Map<String, dynamic>;
-      double currentBalance = (data['balance'] ?? 0).toDouble();
-
-      double impact = isCredit ? -amount : amount;
-      double newRunningBalance = currentBalance + impact;
-
-      transaction.set(transRef, {
-        'retailerId': retailerId,
-        'retailerName': retailerName,
-        'category': collectionPath,
-        'providerName': providerName ?? 'Satyam',
-        'amount': amount,
-        'isCredit': isCredit,
-        'isCertified': isCertified,
-        'details': details,
-        'billNumber': billNumber,
-        'date': customDate != null ? Timestamp.fromDate(customDate) : FieldValue.serverTimestamp(),
-        'createdAt': FieldValue.serverTimestamp(),
-        'timestamp': FieldValue.serverTimestamp(),
-        'imagePath': imagePath ?? '',
-        'runningBalance': newRunningBalance,
-      });
-      transaction.update(retailerRef, {
-        'balance': newRunningBalance,
-        'lastTransactionDate': customDate != null ? Timestamp.fromDate(customDate) : FieldValue.serverTimestamp(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+    batch.set(transRef, {
+      'retailerId': retailerId,
+      'retailerName': retailerName,
+      'category': collectionPath,
+      'providerName': providerName ?? 'Satyam',
+      'amount': amount,
+      'isCredit': isCredit,
+      'isCertified': false,
+      'details': details,
+      'billNumber': billNumber,
+      'date': customDate ?? FieldValue.serverTimestamp(),
+      'imagePath': imagePath ?? '',
     });
 
+    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+
+    double impact = isCredit ? -amount : amount;
+
+    batch.update(retailerRef, {
+      'balance': FieldValue.increment(impact),
+      'lastTransactionDate': customDate ?? FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp()
+    });
+
+    await batch.commit();
     return transRef.id;
-  }
-
-  // --- COST-SAVING PAGINATION FETCH ---
-  Future<Map<String, dynamic>> getPaginatedTransactions(
-      String retailerId, {
-        DocumentSnapshot? startAfterDocument,
-        int limit = 20,
-      }) async {
-    try {
-      var query = _db
-          .collection('shops')
-          .doc(shopId)
-          .collection('transactions')
-          .where('retailerId', isEqualTo: retailerId)
-          .orderBy('date', descending: true)
-          .limit(limit);
-
-      if (startAfterDocument != null) {
-        query = query.startAfterDocument(startAfterDocument);
-      }
-
-      var snapshot = await query.get();
-
-      List<TransactionModel> transactions = snapshot.docs
-          .map((doc) => TransactionModel.fromDocument(doc))
-          .toList();
-
-      return {
-        'transactions': transactions,
-        'lastDocument': snapshot.docs.isNotEmpty ? snapshot.docs.last : null,
-      };
-    } catch (e) {
-      print("🚨 Pagination Error: $e");
-      return {'transactions': <TransactionModel>[], 'lastDocument': null};
-    }
   }
 
   Future<void> updateBillTransaction({
