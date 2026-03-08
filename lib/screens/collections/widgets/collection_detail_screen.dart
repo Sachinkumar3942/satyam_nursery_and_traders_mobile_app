@@ -100,18 +100,18 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                   if (amountCtrl.text.isNotEmpty) {
                     double newAmount = double.parse(amountCtrl.text);
 
-                    // Call Database Update
                     await Provider.of<DatabaseService>(context, listen: false).updateTransaction(
-                      transactionId: _currentTransaction.id,
-                      retailerId: _currentTransaction.retailerId,
-                      oldAmount: _currentTransaction.amount,
-                      oldIsCredit: _currentTransaction.isCredit,
+                      transactionId: widget.transaction.id,
+                      retailerId: widget.transaction.retailerId,
+                      oldAmount: widget.transaction.amount,
+                      oldIsCredit: widget.transaction.isCredit,
+                      oldDate: widget.transaction.date,
                       newAmount: newAmount,
-                      // PASS EXISTING CREDIT STATUS (Since we aren't toggling type here)
-                      newIsCredit: _currentTransaction.isCredit,
+                      newIsCredit: true,
                       newDetails: detailsCtrl.text,
                       newBillNumber: billCtrl.text,
                       newDate: selectedDate,
+                      newImagePath: "",
                     );
 
                     // Update Local State so UI reflects changes immediately
@@ -128,6 +128,7 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
                           billNumber: billCtrl.text,
                           date: selectedDate,
                           imagePath: _currentTransaction.imagePath, // Keep existing image
+                          runningBalance: _currentTransaction.runningBalance,
                         );
                       });
                       Navigator.pop(ctx);
@@ -285,11 +286,11 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
 
                       if (confirm == true) {
                         await Provider.of<DatabaseService>(context, listen: false).deleteTransaction(
-                            _currentTransaction.id,
-                            _currentTransaction.retailerId,
-                            _currentTransaction.amount,
-                            _currentTransaction.isCredit,
-                            _currentTransaction.isCertified
+                          transactionId: _currentTransaction.id,
+                          retailerId: _currentTransaction.retailerId,
+                          amount: _currentTransaction.amount,
+                          isCredit: _currentTransaction.isCredit,
+                          transactionDate: _currentTransaction.date,
                         );
                         if (mounted) Navigator.pop(context);
                       }

@@ -251,7 +251,13 @@ class _EntryDetailScreenState extends State<EntryDetailScreen> {
                             ),
                           );
                           if (confirm == true) {
-                            await dbService.deleteTransaction(_currentTransaction.id, _currentTransaction.retailerId, _currentTransaction.amount, _currentTransaction.isCredit, _currentTransaction.isCertified);
+                            await dbService.deleteTransaction(
+                              transactionId: _currentTransaction.id,
+                              retailerId: _currentTransaction.retailerId,
+                              amount: _currentTransaction.amount,
+                              isCredit: _currentTransaction.isCredit,
+                              transactionDate: _currentTransaction.date, // <--- Triggers the ripple math
+                            );
                             if (context.mounted) Navigator.pop(context);
                           }
                         },
@@ -516,10 +522,15 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
 
                       if (context.mounted) {
                         await Provider.of<DatabaseService>(context, listen: false).updateTransaction(
-                          transactionId: widget.transaction.id, retailerId: widget.transaction.retailerId,
-                          oldAmount: widget.transaction.amount, oldIsCredit: widget.transaction.isCredit,
-                          newAmount: newAmount, newIsCredit: _isCredit,
-                          newDetails: detailsCtrl.text, newBillNumber: billCtrl.text, newDate: selectedDate,
+                          transactionId: widget.transaction.id,
+                          retailerId: widget.transaction.retailerId,
+                          oldAmount: widget.transaction.amount,
+                          oldIsCredit: widget.transaction.isCredit,
+                          oldDate: widget.transaction.date,                          newAmount: newAmount,
+                          newIsCredit: _isCredit,
+                          newDetails: detailsCtrl.text,
+                          newBillNumber: billCtrl.text,
+                          newDate: selectedDate,
                           newImagePath: uploadedImageString,
                         );
 
@@ -535,7 +546,8 @@ class _EditEntryScreenState extends State<EditEntryScreen> {
                             billNumber: billCtrl.text,
                             date: selectedDate,
                             imagePath: uploadedImageString ?? widget.transaction.imagePath,
-                            providerName: widget.transaction.providerName
+                            providerName: widget.transaction.providerName,
+                            runningBalance: widget.transaction.runningBalance
                         );
                         Navigator.pop(context, updatedTransaction);
                       }

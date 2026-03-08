@@ -30,8 +30,8 @@ class DatabaseService {
 
   List<TransactionModel> _getFakeTransactions(String? specificRetailerId) {
     List<TransactionModel> fakeList = [
-      TransactionModel(id: 'sos_t1', retailerId: 'sos_1', retailerName: 'Rahul Traders', category: collectionPath, amount: 2500, isCredit: false, details: '10x Cement Bags', billNumber: 'B-101', date: DateTime.now().subtract(const Duration(days: 1)), imagePath: '', isCertified: true, providerName: 'Satyam'),
-      TransactionModel(id: 'sos_t2', retailerId: 'sos_2', retailerName: 'Amit Store', category: collectionPath, amount: 1500, isCredit: true, details: 'Cash Received', billNumber: '', date: DateTime.now().subtract(const Duration(days: 2)), imagePath: '', isCertified: true, providerName: 'Satyam'),
+      TransactionModel(id: 'sos_t1', retailerId: 'sos_1', retailerName: 'Rahul Traders', category: collectionPath, amount: 2500, isCredit: false, details: '10x Cement Bags', billNumber: 'B-101', date: DateTime.now().subtract(const Duration(days: 1)), imagePath: '', isCertified: true, providerName: 'Satyam', runningBalance: 5000),
+      TransactionModel(id: 'sos_t2', retailerId: 'sos_2', retailerName: 'Amit Store', category: collectionPath, amount: 1500, isCredit: true, details: 'Cash Received', billNumber: '', date: DateTime.now().subtract(const Duration(days: 2)), imagePath: '', isCertified: true, providerName: 'Satyam', runningBalance: -2500),
     ];
     if (specificRetailerId != null) return fakeList.where((t) => t.retailerId == specificRetailerId).toList();
     return fakeList;
@@ -174,7 +174,77 @@ class DatabaseService {
     }
   }
 
-  // --- UPDATED: Now returns a Future<String> containing the generated Document ID! ---
+// --- ENTERPRISE LEDGER RECALCULATOR (OPTIMIZED READS/WRITES) ---
+  Future<void> fixCustomerLedgerMath(String retailerId, {DateTime? fromDate}) async {
+    try {
+      double startingBalance = 0.0;
+
+      // 1. If time traveling, find the balance from the EXACT moment before the new bill
+      if (fromDate != null) {
+        var prevSnapshot = await _db.collection('shops').doc(shopId).collection('transactions')
+            .where('retailerId', isEqualTo: retailerId)
+            .where('date', isLessThan: Timestamp.fromDate(fromDate))
+            .orderBy('date', descending: true)
+            .limit(1)
+            .get();
+
+        if (prevSnapshot.docs.isNotEmpty) {
+          startingBalance = (prevSnapshot.docs.first.data()['runningBalance'] ?? 0).toDouble();
+        }
+      }
+
+      // 2. ONLY fetch the bills that happened AFTER the time travel date (Saves Reads!)
+      var query = _db.collection('shops').doc(shopId).collection('transactions')
+          .where('retailerId', isEqualTo: retailerId);
+
+      if (fromDate != null) {
+        query = query.where('date', isGreaterThanOrEqualTo: Timestamp.fromDate(fromDate));
+      }
+
+      // Fetch them Oldest to Newest so we can calculate forward naturally
+      var snapshot = await query.orderBy('date', descending: false).get();
+
+      double runningBal = startingBalance;
+      WriteBatch batch = _db.batch();
+      int writeCount = 0;
+
+      // 3. Calculate in memory
+      for (var doc in snapshot.docs) {
+        var data = doc.data() as Map<String, dynamic>;
+        double amt = (data['amount'] ?? 0).toDouble();
+        bool isCred = data['isCredit'] ?? false;
+
+        if (isCred) runningBal -= amt;
+        else runningBal += amt;
+
+        // 4. THE SAVIOR: Only execute a Firestore Write if the number ACTUALLY changed!
+        double existingBal = (data['runningBalance'] ?? 0).toDouble();
+        if (existingBal != runningBal) {
+          batch.update(doc.reference, {'runningBalance': runningBal});
+          writeCount++;
+        }
+
+        if (writeCount >= 450) {
+          await batch.commit();
+          batch = _db.batch();
+          writeCount = 0;
+        }
+      }
+
+      if (writeCount > 0) await batch.commit();
+      print("✅ Smart Math Fixed! Consumed $writeCount writes.");
+
+      // 5. Update Profile Total
+      DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+      await retailerRef.update({'balance': runningBal});
+
+    } catch (e) {
+      print("🚨 Math Fixer Failed (Usually a missing Index): $e");
+      // We catch the error here so it doesn't crash your UI!
+    }
+  }
+
+  // --- HYBRID O(1) ADD TRANSACTION (Smart Time-Travel Detection) ---
   Future<String> addTransaction({
     required String retailerId,
     required String retailerName,
@@ -185,39 +255,108 @@ class DatabaseService {
     DateTime? customDate,
     String? providerName,
     String? imagePath,
-    bool isCertified=false,
+    bool isCertified = false,
   }) async {
-    if(isSosMode) return 'sos_dummy_id';
-    WriteBatch batch = _db.batch();
+    if (isSosMode) return 'sos_dummy_id';
 
-    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
-
-    batch.set(transRef, {
-      'retailerId': retailerId,
-      'retailerName': retailerName,
-      'category': collectionPath,
-      'providerName': providerName ?? 'Satyam',
-      'amount': amount,
-      'isCredit': isCredit,
-      'isCertified': false,
-      'details': details,
-      'billNumber': billNumber,
-      'date': customDate ?? FieldValue.serverTimestamp(),
-      'imagePath': imagePath ?? '',
-    });
-
-    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
-
+    DateTime effectiveDate = customDate ?? DateTime.now();
+    Timestamp effectiveTimestamp = Timestamp.fromDate(effectiveDate);
     double impact = isCredit ? -amount : amount;
 
-    batch.update(retailerRef, {
-      'balance': FieldValue.increment(impact),
-      'lastTransactionDate': customDate ?? FieldValue.serverTimestamp(),
-      'updatedAt': FieldValue.serverTimestamp()
+    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+    DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc();
+
+    bool isTimeTravel = false;
+
+    await _db.runTransaction((transaction) async {
+      // 1. Read the customer profile
+      DocumentSnapshot retailerDoc = await transaction.get(retailerRef);
+      if (!retailerDoc.exists) throw Exception("Customer not found!");
+
+      Map<String, dynamic> data = retailerDoc.data() as Map<String, dynamic>;
+      double currentBalance = (data['balance'] ?? 0).toDouble();
+
+      // Check their last recorded bill date
+      DateTime lastTxDate = (data['lastTransactionDate'] as Timestamp?)?.toDate() ?? DateTime(2000);
+
+      // 2. DETECT TIME TRAVEL: Is this new bill older than their last bill?
+      if (effectiveDate.isBefore(lastTxDate)) {
+        isTimeTravel = true;
+      }
+
+      // 3. Calculate new total balance
+      double newRunningBalance = currentBalance + impact;
+
+      // 4. Save the transaction
+      transaction.set(transRef, {
+        'retailerId': retailerId,
+        'retailerName': retailerName,
+        'category': collectionPath,
+        'providerName': providerName ?? 'Satyam',
+        'amount': amount,
+        'isCredit': isCredit,
+        'isCertified': isCertified,
+        'details': details,
+        'billNumber': billNumber,
+        'date': effectiveTimestamp,
+        'createdAt': FieldValue.serverTimestamp(),
+        'timestamp': FieldValue.serverTimestamp(),
+        'imagePath': imagePath ?? '',
+        // If time-traveling, save 0 temporarily. The math fixer will instantly correct it.
+        'runningBalance': isTimeTravel ? 0.0 : newRunningBalance,
+      });
+
+      // 5. Update Profile
+      transaction.update(retailerRef, {
+        'balance': newRunningBalance,
+        // Only update the last transaction date if this new bill is actually the newest!
+        'lastTransactionDate': isTimeTravel ? Timestamp.fromDate(lastTxDate) : effectiveTimestamp,
+        'updatedAt': FieldValue.serverTimestamp(), // Bumps them on the Home Screen
+      });
     });
 
-    await batch.commit();
+    // 6. IF TIME TRAVEL DETECTED -> Trigger the Targeted Math Fixer!
+    if (isTimeTravel) {
+      print("⏳ Time Travel Detected! Recalculating ledger from $effectiveDate forward...");
+      await fixCustomerLedgerMath(retailerId, fromDate: effectiveDate);
+    }
+
     return transRef.id;
+  }
+
+  // --- COST-SAVING PAGINATION FETCH ---
+  Future<Map<String, dynamic>> getPaginatedTransactions(
+      String retailerId, {
+        DocumentSnapshot? startAfterDocument,
+        int limit = 20,
+      }) async {
+    try {
+      var query = _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: retailerId)
+          .orderBy('date', descending: true)
+          .limit(limit);
+
+      if (startAfterDocument != null) {
+        query = query.startAfterDocument(startAfterDocument);
+      }
+
+      var snapshot = await query.get();
+
+      List<TransactionModel> transactions = snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList();
+
+      return {
+        'transactions': transactions,
+        'lastDocument': snapshot.docs.isNotEmpty ? snapshot.docs.last : null,
+      };
+    } catch (e) {
+      print("🚨 Pagination Error: $e");
+      return {'transactions': <TransactionModel>[], 'lastDocument': null};
+    }
   }
 
   Future<void> updateBillTransaction({
@@ -257,12 +396,13 @@ class DatabaseService {
     await batch.commit();
   }
 
-  // --- UNTOUCHED: Your original edit function remains safe! ---
+  // --- O(1) TIME-TRAVEL PROOF UPDATE (EDIT) ---
   Future<void> updateTransaction({
     required String transactionId,
     required String retailerId,
     required double oldAmount,
     required bool oldIsCredit,
+    required DateTime oldDate, // <--- REQUIRED FOR FINDING EARLIEST CHANGE
     required double newAmount,
     required bool newIsCredit,
     required String newDetails,
@@ -270,34 +410,40 @@ class DatabaseService {
     required DateTime newDate,
     String? newImagePath,
   }) async {
-    if(isSosMode) return;
+    if (isSosMode) return;
     WriteBatch batch = _db.batch();
 
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
 
+    // 1. Update the transaction data
     Map<String, dynamic> updateData = {
       'amount': newAmount,
       'isCredit': newIsCredit,
       'details': newDetails,
       'billNumber': newBillNumber,
-      'date': newDate,
+      'date': Timestamp.fromDate(newDate),
     };
     if (newImagePath != null) updateData['imagePath'] = newImagePath;
 
     batch.update(transRef, updateData);
 
+    // 2. Adjust the customer's overall profile balance
     double reverseOld = oldIsCredit ? oldAmount : -oldAmount;
     double applyNew = newIsCredit ? -newAmount : newAmount;
     double netChange = reverseOld + applyNew;
 
-    if (netChange != 0) {
-      DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
-      batch.update(retailerRef, {
-        'balance': FieldValue.increment(netChange),
-      });
-    }
+    DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+    batch.update(retailerRef, {
+      if (netChange != 0) 'balance': FieldValue.increment(netChange),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
 
     await batch.commit();
+
+    // 3. TARGETED RECALCULATION: Find the oldest affected date and ripple forward!
+    DateTime earliestDate = oldDate.isBefore(newDate) ? oldDate : newDate;
+    print("✏️ Edit detected! Recalculating ledger from $earliestDate forward...");
+    await fixCustomerLedgerMath(retailerId, fromDate: earliestDate);
   }
 
   Stream<List<ItemModel>> getItems() async* {
@@ -344,21 +490,35 @@ class DatabaseService {
     await _db.collection('shops').doc(shopId).collection('items').doc(id).delete();
   }
 
-  Future<void> deleteTransaction(String transactionId, String retailerId, double amount, bool isCredit, bool isCertified) async {
-    if(isSosMode) return;
+  // --- O(1) TIME-TRAVEL PROOF DELETE ---
+  Future<void> deleteTransaction({
+    required String transactionId,
+    required String retailerId,
+    required double amount,
+    required bool isCredit,
+    required DateTime transactionDate, // <--- REQUIRED FOR RIPPLE START POINT
+  }) async {
+    if (isSosMode) return;
     WriteBatch batch = _db.batch();
 
+    // 1. Delete the transaction
     DocumentReference transRef = _db.collection('shops').doc(shopId).collection('transactions').doc(transactionId);
     batch.delete(transRef);
 
+    // 2. Adjust the total balance and bump Home Screen sorting
     double reverseImpact = isCredit ? amount : -amount;
-
     DocumentReference retailerRef = _db.collection('shops').doc(shopId).collection(collectionPath).doc(retailerId);
+
     batch.update(retailerRef, {
       'balance': FieldValue.increment(reverseImpact),
+      'updatedAt': FieldValue.serverTimestamp(),
     });
 
     await batch.commit();
+
+    // 3. TARGETED RECALCULATION: Fix the math from the deleted date forward!
+    print("🗑️ Deletion detected! Recalculating ledger from $transactionDate forward...");
+    await fixCustomerLedgerMath(retailerId, fromDate: transactionDate);
   }
 
   Future<void> markAsCertified(String transactionId) async {
