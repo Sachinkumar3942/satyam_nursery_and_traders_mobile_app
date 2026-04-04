@@ -8,20 +8,27 @@ class AIAssistantService {
   static const String _apiKey = 'AIzaSyBcxj8eAoeWxFQYOwU9jN7hH3mBEn5JNKI';
 
   static final aiModel = GenerativeModel(
-    model: 'gemma-3-27b-it',
+    model: 'gemma-4-31b-it',
     apiKey: _apiKey,
+    generationConfig: GenerationConfig(
+      temperature: 0.1, // Keep it precise
+      maxOutputTokens: 2048, // Give it enough room to handle thinking + JSON
+    ),
   );
 
   static Future<Map<String, dynamic>?> parseTransactionCommand(String spokenText, List<RetailerModel> retailers) async {
     print("🤖 [AI] Waking up...");
     try {
-      String customerList = retailers.map((r) => "{id: '${r.id}', name: '${r.name}', balance: ${r.balance}}").join(", ");
+      // Use square brackets to prevent the AI from echoing curly braces
+      String customerList = retailers.map((r) => "[ID: '${r.id}', Name: '${r.name}', Balance: ${r.balance}]").join(", ");
 
       final prompt = '''
       You are an ultra-fast billing assistant for an Indian hardware shop. 
       Determine if the text is a TRANSACTION, a general QUERY, or a RISK_ANALYSIS.
       
-      Database: [$customerList]
+      Database: $customerList
+      
+      CRITICAL INSTRUCTION: DO NOT think out loud. DO NOT explain your steps. DO NOT use markdown lists. Output strictly and ONLY a valid JSON object.
       
       RULES:
       1. RISK_ANALYSIS: If the user asks about "record", "credit score", "risk", "trust", "kaisa hai", or "udhaar dena chahiye ya nahi" for a specific customer.
@@ -29,7 +36,7 @@ class AIAssistantService {
          
       2. QUERY: General questions like "kiska baki hai", "top defaulters", "sabse jyada udhaar", "total balance".
          - If the user asks for "top", "list", or "sabse jyada", you MUST internally sort the Database list by balance (highest first).
-         - If they ask for top 5 or 10, provide exactly that many in a beautifully formatted numbered list (e.g., "1. Amit - ₹5000\\n2. Rahul - ₹4000").
+         - If they ask for top 5 or 10, provide exactly that many in a beautifully formatted numbered list.
          - Write the response in polite, professional Hinglish.
          Return ONLY: { "intent": "query", "answer": "Detailed Hinglish response with exact numbers and list formatting" }
 
@@ -41,71 +48,130 @@ class AIAssistantService {
       Spoken Text: "$spokenText"
       ''';
 
-      print("🤖 [AI] Sending to Google...");
+      print("🤖 [AI] Sending to Gemma...");
       final response = await aiModel.generateContent([Content.text(prompt)]);
 
-      print("🤖 [AI] Google Replied: ${response.text}");
+      print("🤖 [AI] Gemma Replied: ${response.text}");
 
       if (response.text != null) {
-        String cleanJson = response.text!.replaceAll('```json', '').replaceAll('```', '').trim();
-        return jsonDecode(cleanJson);
+        String text = response.text!;
+
+        // --- THE INDESTRUCTIBLE JSON HUNTER (Voice Edition) ---
+        int startIndex = text.indexOf('{');
+        int endIndex = text.lastIndexOf('}');
+
+        if (startIndex != -1 && endIndex != -1 && endIndex > startIndex) {
+          String jsonString = text.substring(startIndex, endIndex + 1);
+          try {
+            return jsonDecode(jsonString);
+          } catch (e) {
+            print("🚨 [AI PARSE ERROR]: Extracted string is not valid JSON: $e\nExtracted: $jsonString");
+            return null;
+          }
+        } else {
+          print("🚨 [AI PARSE ERROR]: No valid JSON brackets found in the response.");
+          return null;
+        }
       }
       return null;
     } catch (e) {
       print("🚨 [AI CRASH]: $e");
       String errorString = e.toString().toLowerCase();
-      // Graceful fallback if you ever hit Gemma's massive 14k limit
       if (errorString.contains('quota') || errorString.contains('429') || errorString.contains('rate limit')) {
         return {"error": "quota"};
       }
-
       return null;
     }
   }
 
-  // --- NEW FUNCTION: Multimodal Image Scanner (Bill Numbers & Amounts ONLY) ---
+  // --- DEBUG EDITION: Multimodal Image Scanner ---
   static Future<Map<String, dynamic>?> parseCollectionImage(Uint8List imageBytes) async {
-    print("📸 [AI] Processing Collection Image (Numbers Only)...");
+    print("📸 [AI] Processing Collection Image (Detailed Slip Parsing)...");
     try {
       final String prompt = '''
-      You are an expert OCR accounting system for an Indian hardware shop. 
-      Read this daily collection slip and extract the data strictly into JSON format.
+      You are an advanced OCR and data extraction system for an Indian hardware business.
+      Extract the collection date, approver names, grand total, and a detailed list of individual collections from the handwritten Hindi slip.
 
-      CRITICAL RULES:
-      1. ONLY extract numbers you can physically see with 100% certainty. 
-      2. DO NOT GUESS or calculate numbers yourself. If a number is blurry or unreadable, skip it.
-      3. Pay close attention to Indian handwriting styles (e.g., commas in lakhs: 1,00,000).
-      4. Do not include any markdown, explanations, or extra text. ONLY return valid JSON.
+      CRITICAL INSTRUCTION: DO NOT think out loud. Output strictly and ONLY a valid JSON object.
 
-      Format required:
+      RULES:
+      1. ONLY extract legible information seen with 100% certainty. 
+      2. For each entry, extract `shopName`, `billNo`, and `amount`.
+      3. Translate Hindi shop names into English (e.g., 'संग्राम ट्रेडर्स' -> 'Sangram Traders'). Ignore the city/location.
+      4. Amounts end with '/-'. Remove commas and symbols.
+      5. Extract the slip date as 'YYYY-MM-DD'.
+      6. Identify signatures at the bottom as an array of `approverNames`.
+      7. Extract the physically written total as `totalAmount`.
+
+      EXACT JSON FORMAT REQUIRED:
       {
-        "approverName": "Name or 'Unknown'",
-        "collections": [
-           {"billNo": "1234", "amount": 5000}
-        ],
-        "totalAmount": 5000
+        "slipDate": "2026-02-23",
+        "approverNames": ["Sachin"],
+        "totalAmount": 90000,
+        "entries": [
+           { "shopName": "Sangram Traders", "billNo": "2713", "amount": 25000 },
+           { "shopName": "Jai Mata Di Traders", "billNo": "2714", "amount": 25000 }
+        ]
       }
       ''';
 
-      final content = [
-        Content.multi([
-          TextPart(prompt),
-          DataPart('image/jpeg', imageBytes),
-        ])
-      ];
+      final content = [ Content.multi([ TextPart(prompt), DataPart('image/jpeg', imageBytes) ]) ];
 
-      print("📸 [AI] Sending to Gemma...");
+      print("📸 [AI] Sending image to Gemma API...");
       final response = await aiModel.generateContent(content);
 
-      print("📸 [AI] Vision Replied: ${response.text}");
+      print("📸 [AI] RAW GEMMA RESPONSE:\n${response.text}");
 
       if (response.text != null) {
-        String cleanJson = response.text!.replaceAll('```json', '').replaceAll('```', '').trim();
-        return jsonDecode(cleanJson);
+        String text = response.text!;
+        String cleanText = text.replaceAll('```json', '').replaceAll('```', '');
+
+        List<int> startIndices = [];
+        for (int i = 0; i < cleanText.length; i++) {
+          if (cleanText[i] == '{') startIndices.add(i);
+        }
+
+        print("📸 [AI] Found ${startIndices.length} possible JSON start points.");
+
+        for (int i = startIndices.length - 1; i >= 0; i--) {
+          int start = startIndices[i];
+          int end = cleanText.lastIndexOf('}');
+
+          if (end > start) {
+            String potentialJson = cleanText.substring(start, end + 1);
+            print("📸 [AI] Testing JSON Block (Length: ${potentialJson.length}):\n$potentialJson");
+
+            try {
+              Map<String, dynamic> decoded = jsonDecode(potentialJson);
+              print("✅ [AI] Successfully Decoded JSON!");
+
+              // Debugging the exact contents of the decoded map
+              print("✅ [AI] Keys found: ${decoded.keys.toList()}");
+              if (decoded.containsKey('entries')) {
+                List entries = decoded['entries'];
+                print("✅ [AI] Number of entries parsed: ${entries.length}");
+                if (entries.isNotEmpty) {
+                  print("✅ [AI] First entry sample: ${entries.first}");
+                }
+              } else {
+                print("⚠️ [AI] WARNING: 'entries' key is completely missing from JSON!");
+              }
+
+              return decoded;
+            } catch (e) {
+              print("🚨 [AI JSON ERROR]: Failed to parse this block. Error: $e");
+              continue;
+            }
+          }
+        }
+        print("🚨 [AI VISION PARSE ERROR]: Loop finished. No valid JSON found.");
+      } else {
+        print("🚨 [AI VISION ERROR]: Response text was null.");
       }
       return null;
-    } catch (e) {
-      print("🚨 [AI VISION CRASH]: $e");
+    } catch (e, stacktrace) {
+      print("🚨 [AI VISION FATAL CRASH]: $e");
+      print("🚨 [STACKTRACE]: $stacktrace");
       return null;
     }
   }

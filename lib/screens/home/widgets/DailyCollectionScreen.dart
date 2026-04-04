@@ -101,32 +101,32 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
     try {
       final db = Provider.of<DatabaseService>(context, listen: false);
 
-      // --- THE FIX: CRUSH THE IMAGE BEFORE ENCODING ---
       print("🗜️ Compressing image...");
       Uint8List compressedBytes = await FlutterImageCompress.compressWithList(
         _imageBytes!,
-        minWidth: 800,  // Shrink the physical dimensions
+        minWidth: 800,
         minHeight: 800,
-        quality: 40,    // Drop the quality to 40%
+        quality: 40,
       );
 
-      // Encode the tiny compressed image instead of the massive raw image!
       String safeBase64Image = base64Encode(compressedBytes);
 
-      // Optional: Print the size to your console to prove it worked
-      print("✅ Safe Base64 Size: ${(safeBase64Image.length / 1024).toStringAsFixed(2)} KB");
+      // --- FIX: Safely parse the approver array into a string ---
+      String parsedApprovers = "Unknown";
+      if (_extractedData!['approverNames'] != null) {
+        parsedApprovers = (_extractedData!['approverNames'] as List<dynamic>).join(', ');
+      }
 
-      // Save everything to Firestore
       await db.addDailyCollection(
         date: DateTime.now(),
         collectorName: collectorName,
-        approverName: _extractedData!['approverName'] ?? 'Unknown',
+        approverName: parsedApprovers,
         totalAmount: (_extractedData!['totalAmount'] as num).toDouble(),
-        details: _extractedData!['collections'] ?? [],
-        imageBase64: safeBase64Image, // Save the tiny image!
+        // --- FIX: Map to 'entries' instead of 'collections' ---
+        details: _extractedData!['entries'] ?? [],
+        imageBase64: safeBase64Image,
       );
 
-      // Clear the scanner UI
       setState(() {
         _imageBytes = null;
         _extractedData = null;
@@ -195,7 +195,6 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
     );
   }
 
-  // --- NEW: SHOW DETAILS DIALOG ---
   void _showCollectionDetails(DailyCollectionModel data) {
     showDialog(
         context: context,
@@ -214,12 +213,24 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                   const SizedBox(height: 5),
                   if (data.details.isEmpty) const Text("No bills extracted."),
                   ...data.details.map((item) {
+                    // --- FIX: Handle both new and old DB keys ---
+                    String shop = item['shopName'] ?? 'Unknown Shop';
+                    String bill = item['billNo'] ?? item['billNumber'] ?? 'N/A';
+
                     return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text("Bill No: ${item['billNumber'] ?? 'N/A'}", style: const TextStyle(fontSize: 16)),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(shop, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                Text("Bill: $bill", style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                              ],
+                            ),
+                          ),
                           Text("₹${item['amount'] ?? 0}", style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green)),
                         ],
                       ),
@@ -242,18 +253,19 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
     );
   }
 
-  // --- NEW: EDIT DATA DIALOG ---
   void _showEditDataDialog(DailyCollectionModel data, DatabaseService db) {
     DateTime selectedDate = data.date;
     List<Map<String, dynamic>> editedDetails = List<Map<String, dynamic>>.from(
         data.details.map((item) => Map<String, dynamic>.from(item))
     );
 
+    List<TextEditingController> shopControllers = [];
     List<TextEditingController> billControllers = [];
     List<TextEditingController> amountControllers = [];
 
     for (var item in editedDetails) {
-      billControllers.add(TextEditingController(text: item['billNumber']?.toString() ?? ''));
+      shopControllers.add(TextEditingController(text: item['shopName']?.toString() ?? ''));
+      billControllers.add(TextEditingController(text: (item['billNo'] ?? item['billNumber'])?.toString() ?? ''));
       amountControllers.add(TextEditingController(text: item['amount']?.toString() ?? '0'));
     }
 
@@ -269,84 +281,101 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
 
                 return AlertDialog(
                   title: const Text("Edit Transaction"),
-                  content: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Edit Date
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text("Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}"),
-                          trailing: const Icon(Icons.calendar_today, color: Colors.blue),
-                          onTap: () async {
-                            DateTime? picked = await showDatePicker(
-                              context: context,
-                              initialDate: selectedDate,
-                              firstDate: DateTime(2020),
-                              lastDate: DateTime(2100),
+                  content: SizedBox(
+                    width: double.maxFinite, // Fixes width constraint issues with rows
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text("Date: ${DateFormat('dd MMM yyyy').format(selectedDate)}"),
+                            trailing: const Icon(Icons.calendar_today, color: Colors.blue),
+                            onTap: () async {
+                              DateTime? picked = await showDatePicker(
+                                context: context,
+                                initialDate: selectedDate,
+                                firstDate: DateTime(2020),
+                                lastDate: DateTime(2100),
+                              );
+                              if (picked != null) setDialogState(() => selectedDate = picked);
+                            },
+                          ),
+                          const Divider(),
+                          const Text("Extracted Data", style: TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 10),
+
+                          ...List.generate(editedDetails.length, (index) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 12.0),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    flex: 3,
+                                    child: Column(
+                                      children: [
+                                        TextField(
+                                          controller: shopControllers[index],
+                                          decoration: const InputDecoration(labelText: "Shop Name", isDense: true),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: TextField(
+                                                controller: billControllers[index],
+                                                decoration: const InputDecoration(labelText: "Bill No", isDense: true),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: TextField(
+                                                controller: amountControllers[index],
+                                                keyboardType: TextInputType.number,
+                                                decoration: const InputDecoration(labelText: "Amount", isDense: true),
+                                                onChanged: (val) => setDialogState((){}),
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                      icon: const Icon(Icons.remove_circle, color: Colors.red),
+                                      onPressed: () {
+                                        setDialogState(() {
+                                          editedDetails.removeAt(index);
+                                          shopControllers.removeAt(index);
+                                          billControllers.removeAt(index);
+                                          amountControllers.removeAt(index);
+                                        });
+                                      }
+                                  )
+                                ],
+                              ),
                             );
-                            if (picked != null) setDialogState(() => selectedDate = picked);
-                          },
-                        ),
-                        const Divider(),
-                        const Text("Bills & Amounts", style: TextStyle(fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 10),
+                          }),
 
-                        // Edit Array of details
-                        ...List.generate(editedDetails.length, (index) {
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 8.0),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: billControllers[index],
-                                    decoration: const InputDecoration(labelText: "Bill No", isDense: true),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  flex: 2,
-                                  child: TextField(
-                                    controller: amountControllers[index],
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(labelText: "Amount", isDense: true),
-                                    onChanged: (val) => setDialogState((){}), // Triggers liveTotal update
-                                  ),
-                                ),
-                                IconButton(
-                                    icon: const Icon(Icons.remove_circle, color: Colors.red),
-                                    onPressed: () {
-                                      setDialogState(() {
-                                        editedDetails.removeAt(index);
-                                        billControllers.removeAt(index);
-                                        amountControllers.removeAt(index);
-                                      });
-                                    }
-                                )
-                              ],
-                            ),
-                          );
-                        }),
-
-                        TextButton.icon(
-                          onPressed: () {
-                            setDialogState(() {
-                              editedDetails.add({'billNumber': '', 'amount': 0});
-                              billControllers.add(TextEditingController());
-                              amountControllers.add(TextEditingController(text: '0'));
-                            });
-                          },
-                          icon: const Icon(Icons.add),
-                          label: const Text("Add Row"),
-                        ),
-                        const Divider(),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: Text("New Total: ₹${liveTotal.toStringAsFixed(0)}", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
-                        )
-                      ],
+                          TextButton.icon(
+                            onPressed: () {
+                              setDialogState(() {
+                                editedDetails.add({'shopName': '', 'billNo': '', 'amount': 0});
+                                shopControllers.add(TextEditingController());
+                                billControllers.add(TextEditingController());
+                                amountControllers.add(TextEditingController(text: '0'));
+                              });
+                            },
+                            icon: const Icon(Icons.add),
+                            label: const Text("Add Row"),
+                          ),
+                          const Divider(),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: Text("New Total: ₹${liveTotal.toStringAsFixed(0)}", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+                          )
+                        ],
+                      ),
                     ),
                   ),
                   actions: [
@@ -357,10 +386,12 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                         List<Map<String, dynamic>> finalDetails = [];
                         double finalTotal = 0;
                         for(int i=0; i<editedDetails.length; i++) {
+                          String shop = shopControllers[i].text.trim();
                           String bill = billControllers[i].text.trim();
                           double amt = double.tryParse(amountControllers[i].text.trim()) ?? 0;
-                          if (bill.isNotEmpty || amt > 0) {
-                            finalDetails.add({'billNumber': bill, 'amount': amt});
+
+                          if (shop.isNotEmpty || bill.isNotEmpty || amt > 0) {
+                            finalDetails.add({'shopName': shop, 'billNo': bill, 'amount': amt});
                             finalTotal += amt;
                           }
                         }
@@ -450,13 +481,36 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                     children: [
                       const Text("📝 AI Extraction", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                       const Divider(),
-                      _buildDetailRow("Approver (From Slip):", _extractedData!['approverName'] ?? "Unknown"),
 
-                      if (_extractedData!['collections'] != null)
-                        ...(_extractedData!['collections'] as List<dynamic>).map((item) {
-                          String bill = item['billNumber'] != null ? "Bill No: ${item['billNumber']}" : "Unknown Bill";
+                      // --- FIX: Format the array of approvers ---
+                      _buildDetailRow("Approver:", (_extractedData!['approverNames'] as List<dynamic>?)?.join(', ') ?? "Unknown"),
+                      const SizedBox(height: 8),
+
+                      // --- FIX: Map the 'entries' array correctly ---
+                      if (_extractedData!['entries'] != null)
+                        ...(_extractedData!['entries'] as List<dynamic>).map((item) {
+                          String shop = item['shopName']?.toString() ?? "Unknown Shop";
+                          String bill = item['billNo'] != null ? "Bill: ${item['billNo']}" : "No Bill";
                           String amt = item['amount'] != null ? "₹${item['amount']}" : "₹0";
-                          return _buildDetailRow(bill, amt);
+
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8.0),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(shop, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                                      Text(bill, style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+                                    ],
+                                  ),
+                                ),
+                                Text(amt, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 16)),
+                              ],
+                            ),
+                          );
                         }),
 
                       const Divider(thickness: 2),
@@ -501,10 +555,9 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                     return Card(
                       margin: const EdgeInsets.symmetric(vertical: 8),
                       child: Padding(
-                        padding: const EdgeInsets.all(12.0), // Adds breathing room
+                        padding: const EdgeInsets.all(12.0),
                         child: Row(
                           children: [
-                            // --- 1. THE IMAGE (Fixed Size) ---
                             GestureDetector(
                               onTap: hasImage ? () => _showFullImage(data.imageBase64) : null,
                               child: CircleAvatar(
@@ -516,8 +569,6 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                             ),
                             const SizedBox(width: 12),
 
-                            // --- 2. THE TEXT INFO (Expanded with Flex: 5) ---
-                            // Takes up 5 parts of the remaining space
                             Expanded(
                               flex: 5,
                               child: Column(
@@ -528,23 +579,21 @@ class _DailyCollectionScreenState extends State<DailyCollectionScreen> {
                                   Text(
                                     "${DateFormat('dd MMM yyyy').format(data.date)} | By: ${data.collectorName}",
                                     style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                                    overflow: TextOverflow.ellipsis, // Prevents text crashing into buttons
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
                               ),
                             ),
 
-                            // --- 3. THE ACTION BUTTONS (Expanded with Flex: 4) ---
-                            // Takes up 4 parts of the remaining space
                             Expanded(
                               flex: 4,
                               child: Row(
-                                mainAxisAlignment: MainAxisAlignment.end, // Pushes buttons to the far right
+                                mainAxisAlignment: MainAxisAlignment.end,
                                 children: [
                                   Flexible(
                                     child: IconButton(
                                       padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(), // Removes default ugly wide padding
+                                      constraints: const BoxConstraints(),
                                       icon: const Icon(Icons.info_outline, color: Colors.blue, size: 24),
                                       onPressed: () => _showCollectionDetails(data),
                                     ),
