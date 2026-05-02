@@ -640,6 +640,10 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     if (!_hasMore || _isLoadingMore) return;
 
     setState(() => _isLoadingMore = true);
+    
+    // Artificial 1-second delay to show the loading indicator at the bottom as requested
+    if (!refresh) await Future.delayed(const Duration(seconds: 1));
+    
     final db = Provider.of<DatabaseService>(context, listen: false);
 
     final result = await db.getPaginatedTransactions(widget.retailer.id, startAfterDocument: _lastDoc, limit: 20);
@@ -692,6 +696,19 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         double liveBalance = widget.retailer.balance;
         if (snapshot.hasData && snapshot.data!.exists) {
           liveBalance = (snapshot.data!.data() as Map<String, dynamic>)['balance']?.toDouble() ?? 0.0;
+        }
+
+        // Calculate dynamic running balances in RAM
+        List<double> computedBalances = [];
+        double currentBal = liveBalance;
+        for (var i = 0; i < _transactions.length; i++) {
+          computedBalances.add(currentBal);
+          var t = _transactions[i];
+          if (t.isCredit) {
+            currentBal += t.amount;
+          } else {
+            currentBal -= t.amount;
+          }
         }
 
         return Scaffold(
@@ -839,8 +856,8 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
 
                     final item = _transactions[index];
 
-                    // THE MAGIC: Just read the pre-calculated balance!
-                    final double displayRowBal = item.runningBalance;
+                    // THE MAGIC: Read the in-memory calculated balance!
+                    final double displayRowBal = computedBalances[index];
 
                     bool showHeader = false;
                     if (index == 0) {

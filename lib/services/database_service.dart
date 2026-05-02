@@ -59,15 +59,30 @@ class DatabaseService {
       if (!doc.data().containsKey('category')) {
         batch.update(doc.reference, {'category': 'retailers'});
         count++;
+        if (count >= 450) {
+          await batch.commit();
+          batch = _db.batch();
+          count = 0;
+        }
       }
     }
 
     if (count > 0) {
       await batch.commit();
-      print("MIGRATION SUCCESS: Fixed $count old transactions.");
+      print("MIGRATION SUCCESS: Fixed category for old transactions.");
     } else {
-      print("MIGRATION: All data is already fixed.");
+      print("MIGRATION: Categories already fixed.");
     }
+
+    print("STARTING LEDGER RUNNING BALANCE MIGRATION...");
+    // Fix Ledger Math for ALL retailers in current collectionPath
+    var retailersSnap = await _db.collection('shops').doc(shopId).collection(collectionPath).get();
+    int rCount = 0;
+    for (var doc in retailersSnap.docs) {
+      await fixCustomerLedgerMath(doc.id);
+      rCount++;
+    }
+    print("LEDGER MIGRATION SUCCESS: Recalculated running balances for $rCount retailers.");
   }
 
   // ==============================================================================
