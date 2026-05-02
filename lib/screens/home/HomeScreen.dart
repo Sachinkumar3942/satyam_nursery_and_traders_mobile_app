@@ -375,7 +375,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         children: [
           StreamBuilder<List<TransactionModel>>(
-              stream: dbService.getAllTransactions(),
+              stream: dbService.getTodaysTransactions(),
               builder: (context, snapshotTrans) {
                 double todaysCollection = 0;
                 if (snapshotTrans.hasData) {

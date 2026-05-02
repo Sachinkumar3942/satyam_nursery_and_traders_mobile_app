@@ -174,6 +174,78 @@ class DatabaseService {
     }
   }
 
+  Stream<List<TransactionModel>> getTodaysTransactions() async* {
+    if (isSosMode) {
+      yield _getFakeTransactions(null);
+    } else {
+      DateTime now = DateTime.now();
+      DateTime startOfToday = DateTime(now.year, now.month, now.day);
+      
+      yield* _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('category', isEqualTo: collectionPath)
+          .where('date', isGreaterThanOrEqualTo: Timestamp.fromDate(startOfToday))
+          .orderBy('date', descending: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList());
+    }
+  }
+
+  Future<List<TransactionModel>> getFilteredTransactions(DateTime startDate) async {
+    if (isSosMode) return _getFakeTransactions(null);
+    
+    var snapshot = await _db
+        .collection('shops')
+        .doc(shopId)
+        .collection('transactions')
+        .where('category', isEqualTo: collectionPath)
+        .where('date', isGreaterThanOrEqualTo: Timestamp.fromDate(startDate))
+        .orderBy('date', descending: true)
+        .get();
+        
+    return snapshot.docs.map((doc) => TransactionModel.fromDocument(doc)).toList();
+  }
+
+  Future<Map<String, dynamic>> getPaginatedGlobalTransactions({
+    DocumentSnapshot? startAfterDocument,
+    int limit = 20,
+  }) async {
+    try {
+      if (isSosMode) return {'transactions': _getFakeTransactions(null), 'lastDocument': null};
+      
+      var query = _db
+          .collection('shops')
+          .doc(shopId)
+          .collection('transactions')
+          .where('category', isEqualTo: collectionPath)
+          .orderBy('date', descending: true)
+          .limit(limit);
+
+      if (startAfterDocument != null) {
+        query = query.startAfterDocument(startAfterDocument);
+      }
+
+      var snapshot = await query.get();
+
+      List<TransactionModel> transactions = snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList();
+
+      return {
+        'transactions': transactions,
+        'lastDocument': snapshot.docs.isNotEmpty ? snapshot.docs.last : null,
+      };
+    } catch (e) {
+      print("🚨 Pagination Error: $e");
+      return {'transactions': <TransactionModel>[], 'lastDocument': null};
+    }
+  }
+
+
 // --- ENTERPRISE LEDGER RECALCULATOR (OPTIMIZED READS/WRITES) ---
   Future<void> fixCustomerLedgerMath(String retailerId, {DateTime? fromDate}) async {
     try {
@@ -594,7 +666,7 @@ class DatabaseService {
       // --- THE FIX: USE YOUR SECURE SHOP PATH ---
       // Make sure this matches how your other notification functions get data!
       var snapshot = await FirebaseFirestore.instance
-          .collection(collectionPath) // Uses your required variable
+          .collection('shops') // Uses your required variable
           .doc(shopId)                // Uses your required variable
           .collection('notifications')
           .where('date', isLessThan: startOfToday)
@@ -603,12 +675,21 @@ class DatabaseService {
       if (snapshot.docs.isEmpty) return;
 
       WriteBatch batch = FirebaseFirestore.instance.batch();
+      int deleteCount = 0;
 
       for (var doc in snapshot.docs) {
         batch.delete(doc.reference);
+        deleteCount++;
+        if (deleteCount >= 450) {
+          await batch.commit();
+          batch = FirebaseFirestore.instance.batch();
+          deleteCount = 0;
+        }
       }
 
-      await batch.commit();
+      if (deleteCount > 0) {
+        await batch.commit();
+      }
       print("🗑️ Successfully deleted ${snapshot.docs.length} old notifications!");
 
     } catch (e) {
@@ -636,10 +717,17 @@ class DatabaseService {
       var oldNotifs = await notificationsRef.get();
       if (oldNotifs.docs.isNotEmpty) {
         WriteBatch deleteBatch = FirebaseFirestore.instance.batch();
+        int delCount = 0;
         for (var doc in oldNotifs.docs) {
           deleteBatch.delete(doc.reference);
+          delCount++;
+          if (delCount >= 450) {
+            await deleteBatch.commit();
+            deleteBatch = FirebaseFirestore.instance.batch();
+            delCount = 0;
+          }
         }
-        await deleteBatch.commit();
+        if (delCount > 0) await deleteBatch.commit();
         print("🗑️ Cleared ${oldNotifs.docs.length} old notifications.");
       }
 
@@ -694,6 +782,11 @@ class DatabaseService {
                 'balance': balance,
               });
               addedCount++;
+              
+              if (addedCount % 450 == 0) {
+                await insertBatch.commit();
+                insertBatch = FirebaseFirestore.instance.batch();
+              }
             } else {
               print("   ⏳ SKIPPED $name: Debt is only $daysDiff days old (Needs 3).");
             }
@@ -707,8 +800,11 @@ class DatabaseService {
 
       print("🔍 --- FINISHED CHECKING ---");
 
-      if (addedCount > 0) {
+      if (addedCount % 450 != 0 && addedCount > 0) {
         await insertBatch.commit();
+      }
+      
+      if (addedCount > 0) {
         print("✅ Saved $addedCount fresh debt notifications to the database.");
       } else {
         print("⚠️ No retailers qualified for the debt alert.");

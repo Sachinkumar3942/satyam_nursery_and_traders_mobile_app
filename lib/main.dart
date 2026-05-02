@@ -19,7 +19,7 @@ void main() async {
   await Firebase.initializeApp();
   FirebaseFirestore.instance.settings = const Settings(
     persistenceEnabled: true,
-    cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED, // Lets it use as much local space as it needs
+    cacheSizeBytes: 104857600, // 100 MB cache limit to prevent SQLiteFullException
   );
   await AndroidAlarmManager.initialize();
   runApp(const MyApp());
