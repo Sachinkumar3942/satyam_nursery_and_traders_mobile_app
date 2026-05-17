@@ -557,6 +557,38 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       ),
     );
   }
+
+  Future<void> _fetchAndShowPdfOptions({bool isShare = false}) async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Fetching complete history for PDF... Please wait.")),
+    );
+
+    try {
+      final db = Provider.of<DatabaseService>(context, listen: false);
+      final snapshot = await FirebaseFirestore.instance
+          .collection('shops')
+          .doc(db.shopId)
+          .collection('transactions')
+          .where('retailerId', isEqualTo: widget.retailer.id)
+          .orderBy('date', descending: true)
+          .get();
+
+      List<TransactionModel> allTransactions = snapshot.docs
+          .map((doc) => TransactionModel.fromDocument(doc))
+          .toList();
+
+      if (allTransactions.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+        return;
+      }
+
+      if (mounted) {
+        _showPdfOptions(allTransactions, isShare: isShare);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error fetching data: $e")));
+    }
+  }
   // ==============================================================================
   // 6. NEW: DOCUMENT SELECTION DIALOG (Bill / Chalan)
   // ==============================================================================
@@ -819,8 +851,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     _buildActionIcon(Icons.picture_as_pdf, "Report", () {
-                      if (_transactions.isNotEmpty) _showPdfOptions([]);
-                      else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available.")));
+                      _fetchAndShowPdfOptions();
                     }, subTextColor),
                     Opacity(
                       opacity: canCreateBill ? 1.0 : 0.4,
@@ -831,8 +862,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     ),
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "Text", () => _sendWhatsAppReminder(liveBalance), subTextColor),
                     _buildActionIcon(FontAwesomeIcons.whatsapp, "PDF", () {
-                      if (_transactions.isNotEmpty) _showPdfOptions([], isShare: true);
-                      else ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No transactions available to share.")));
+                      _fetchAndShowPdfOptions(isShare: true);
                     }, subTextColor),
                   ],
                 ),
