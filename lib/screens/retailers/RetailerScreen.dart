@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/CustomerDetailScreen.dart';
+import 'package:satyam_nursery_and_traders/screens/retailers/widgets/view_reports_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:satyam_nursery_and_traders/models/retailer_model.dart';
 import 'package:satyam_nursery_and_traders/services/database_service.dart';
@@ -63,121 +64,6 @@ class _RetailerScreenState extends State<RetailerScreen> {
     if (diff.inHours > 0) return "${diff.inHours}h ago";
     if (diff.inMinutes > 0) return "${diff.inMinutes}m ago";
     return "Just now";
-  }
-
-  // ==============================================================================
-  // PDF REPORT GENERATOR
-  // ==============================================================================
-  Future<void> _generateCustomerListReport(List<RetailerModel> retailers) async {
-    final pdf = pw.Document();
-    final font = await PdfGoogleFonts.robotoRegular();
-    final boldFont = await PdfGoogleFonts.robotoBold();
-
-    double totalYouGet = 0;
-    double totalYouGive = 0;
-
-    for (var r in retailers) {
-      if (r.balance > 0) totalYouGet += r.balance;
-      if (r.balance < 0) totalYouGive += r.balance.abs();
-    }
-
-    List<RetailerModel> sortedList = List.from(retailers);
-    sortedList.sort((a, b) => a.name.compareTo(b.name));
-
-    pdf.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(32),
-        theme: pw.ThemeData.withFont(base: font, bold: boldFont),
-        build: (pw.Context context) {
-          return [
-            pw.Text("SATYAM TRADERS LEDGER REPORT", style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
-            pw.SizedBox(height: 10),
-            pw.Row(
-                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-                children: [
-                  pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.start,
-                      children: [
-                        pw.Text("You'll Get", style: const pw.TextStyle(color: PdfColors.grey700)),
-                        pw.Text("₹ ${NumberFormat('#,##,###').format(totalYouGet)}", style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: PdfColors.green)),
-                      ]
-                  ),
-                  pw.Column(
-                      crossAxisAlignment: pw.CrossAxisAlignment.end,
-                      children: [
-                        pw.Text("Total Entries: ${retailers.length}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-                        pw.Text("Date: ${DateFormat('dd MMM yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
-                      ]
-                  ),
-                ]
-            ),
-            pw.SizedBox(height: 20),
-            pw.Table(
-              border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
-              columnWidths: {
-                0: const pw.FlexColumnWidth(3),
-                1: const pw.FlexColumnWidth(2),
-                2: const pw.FlexColumnWidth(2),
-                3: const pw.FlexColumnWidth(2),
-              },
-              children: [
-                pw.TableRow(
-                  decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                  children: [
-                    _buildPdfCell("Name", isHeader: true),
-                    _buildPdfCell("Details", isHeader: true),
-                    _buildPdfCell("You'll Get", isHeader: true, alignRight: true),
-                    _buildPdfCell("You'll Give", isHeader: true, alignRight: true),
-                  ],
-                ),
-                ...sortedList.map((r) {
-                  return pw.TableRow(
-                    children: [
-                      _buildPdfCell(r.name),
-                      _buildPdfCell(r.phone),
-                      _buildPdfCell(r.balance > 0 ? NumberFormat('#,##,###').format(r.balance) : "", alignRight: true, color: PdfColors.red900),
-                      _buildPdfCell(r.balance < 0 ? NumberFormat('#,##,###').format(r.balance.abs()) : "", alignRight: true, color: PdfColors.green900),
-                    ],
-                  );
-                }).toList(),
-              ],
-            ),
-            pw.SizedBox(height: 10),
-            pw.Container(
-                alignment: pw.Alignment.centerRight,
-                child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.end,
-                    children: [
-                      pw.Text("Total You'll Give: ₹ ${NumberFormat('#,##,###').format(totalYouGive)}", style: pw.TextStyle(color: PdfColors.green900)),
-                      pw.Text("Total You'll Get: ₹ ${NumberFormat('#,##,###').format(totalYouGet)}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.red900)),
-                    ]
-                )
-            )
-          ];
-        },
-      ),
-    );
-
-    await Printing.layoutPdf(
-      onLayout: (PdfPageFormat format) async => pdf.save(),
-      name: 'Ledger_Report.pdf',
-    );
-  }
-
-  pw.Widget _buildPdfCell(String text, {bool isHeader = false, bool alignRight = false, PdfColor? color}) {
-    return pw.Padding(
-      padding: const pw.EdgeInsets.all(6),
-      child: pw.Text(
-        text,
-        textAlign: alignRight ? pw.TextAlign.right : pw.TextAlign.left,
-        style: pw.TextStyle(
-          fontSize: isHeader ? 10 : 9,
-          fontWeight: isHeader ? pw.FontWeight.bold : pw.FontWeight.normal,
-          color: color ?? PdfColors.black,
-        ),
-      ),
-    );
   }
 
   @override
@@ -270,12 +156,12 @@ class _RetailerScreenState extends State<RetailerScreen> {
                     const SizedBox(height: 12),
                     GestureDetector(
                       onTap: () {
-                        if (allRetailers.isNotEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Generating Report...")));
-                          _generateCustomerListReport(allRetailers);
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("No ${appMode.entityName.toLowerCase()}s to report.")));
-                        }
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => ViewReportsScreen(allRetailers: allRetailers),
+                          ),
+                        );
                       },
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,

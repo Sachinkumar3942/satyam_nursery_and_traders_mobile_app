@@ -13,8 +13,8 @@ import 'package:satyam_nursery_and_traders/providers/app_mode_provider.dart'; //
 import 'dart:async';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'dart:io';
 import 'dart:typed_data';
+
 // --- NEW IMPORTS FOR BILL/CHALAN ---
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/bill_generator_screen.dart';
 import 'package:satyam_nursery_and_traders/screens/retailers/widgets/chalan_generator_screen.dart';
@@ -69,7 +69,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   // ==============================================================================
   // 4B. GENERATE PDF AND SHARE VIA WHATSAPP (Hidden Generation)
   // ==============================================================================
-  Future<void> _sharePdfViaWhatsApp(List<TransactionModel> transactions) async {
+  Future<void> _sharePdfViaWhatsApp(
+    List<TransactionModel> transactions, {
+    DateTimeRange? dateRange,
+    double openingBalance = 0.0,
+  }) async {
     // 1. Show a loading indicator so the user knows it's working
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text("Generating PDF to share... Please wait.", style: TextStyle(color: Colors.white)), backgroundColor: Colors.blue, duration: Duration(seconds: 2)),
@@ -85,7 +89,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       chronoList.sort((a, b) => a.date.compareTo(b.date));
 
       Map<String, double> balanceMap = {};
-      double runningBal = 0;
+      double runningBal = openingBalance;
       double grandTotalDebit = 0;
       double grandTotalCredit = 0;
 
@@ -100,7 +104,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         balanceMap[t.id] = runningBal;
       }
 
-      double grandNetBalance = grandTotalDebit - grandTotalCredit;
+      double grandNetBalance = runningBal;
 
       List<TransactionModel> displayList = List.from(transactions);
       displayList.sort((a, b) => b.date.compareTo(a.date));
@@ -145,9 +149,19 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                       pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
                         pw.Text("Customer: ${widget.retailer.name}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
                         pw.Text("Phone: ${widget.retailer.phone}"),
-                        pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+                        if (dateRange != null)
+                          pw.Text("Period: ${DateFormat('dd-MMM-yyyy').format(dateRange.start)} to ${DateFormat('dd-MMM-yyyy').format(dateRange.end)}", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey900))
+                        else
+                          pw.Text("Period: All Time", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey900)),
+                        pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
                       ]),
                       pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                        if (dateRange != null) ...[
+                          pw.Row(children: [
+                            pw.Text("Opening Bal: ", style: pw.TextStyle(fontSize: 10)),
+                            pw.Text("₹ ${_currencyFormat.format(openingBalance.abs())} ${openingBalance >= 0 ? 'Dr' : 'Cr'}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                          ]),
+                        ],
                         pw.Row(children: [
                           pw.Text("Total Debit: ", style: const pw.TextStyle(fontSize: 10)),
                           pw.Text("₹ ${_currencyFormat.format(grandTotalDebit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
@@ -281,7 +295,11 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   // ==============================================================================
   // 4. GENERATE PDF REPORT (Takes a filtered list)
   // ==============================================================================
-  Future<void> _generatePdf(List<TransactionModel> transactions) async {
+  Future<void> _generatePdf(
+    List<TransactionModel> transactions, {
+    DateTimeRange? dateRange,
+    double openingBalance = 0.0,
+  }) async {
     final pdf = pw.Document();
     final font = await PdfGoogleFonts.robotoRegular();
     final boldFont = await PdfGoogleFonts.robotoBold();
@@ -290,7 +308,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
     chronoList.sort((a, b) => a.date.compareTo(b.date));
 
     Map<String, double> balanceMap = {};
-    double runningBal = 0;
+    double runningBal = openingBalance;
     double grandTotalDebit = 0;
     double grandTotalCredit = 0;
 
@@ -305,7 +323,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
       balanceMap[t.id] = runningBal;
     }
 
-    double grandNetBalance = grandTotalDebit - grandTotalCredit;
+    double grandNetBalance = runningBal;
 
     List<TransactionModel> displayList = List.from(transactions);
     displayList.sort((a, b) => b.date.compareTo(a.date));
@@ -349,9 +367,19 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                     pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
                       pw.Text("Customer: ${widget.retailer.name}", style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
                       pw.Text("Phone: ${widget.retailer.phone}"),
-                      pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+                      if (dateRange != null)
+                        pw.Text("Period: ${DateFormat('dd-MMM-yyyy').format(dateRange.start)} to ${DateFormat('dd-MMM-yyyy').format(dateRange.end)}", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey900))
+                      else
+                        pw.Text("Period: All Time", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey900)),
+                      pw.Text("Generated: ${DateFormat('dd-MMM-yyyy').format(DateTime.now())}", style: pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
                     ]),
                     pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                      if (dateRange != null) ...[
+                        pw.Row(children: [
+                          pw.Text("Opening Bal: ", style: pw.TextStyle(fontSize: 10)),
+                          pw.Text("₹ ${_currencyFormat.format(openingBalance.abs())} ${openingBalance >= 0 ? 'Dr' : 'Cr'}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+                        ]),
+                      ],
                       pw.Row(children: [
                         pw.Text("Total Debit: ", style: const pw.TextStyle(fontSize: 10)),
                         pw.Text("₹ ${_currencyFormat.format(grandTotalDebit)}", style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: PdfColors.red)),
@@ -476,7 +504,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
   void _showPdfOptions(List<TransactionModel> allTransactions, {bool isShare = false}) { // <-- Added isShare parameter
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: const Text("Select Report Period"),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -486,7 +514,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               title: const Text("All Time (Complete History)"),
               subtitle: const Text("Generate full statement"),
               onTap: () {
-                Navigator.pop(context);
+                Navigator.pop(dialogContext);
                 // --- NEW LOGIC: Print vs Share ---
                 if (isShare) {
                   _sharePdfViaWhatsApp(allTransactions);
@@ -501,9 +529,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
               title: const Text("Custom Date Range"),
               subtitle: const Text("Select Start and End Date"),
               onTap: () async {
-                Navigator.pop(context); // Close dialog first to show picker
+                Navigator.pop(dialogContext); // Close dialog first using dialogContext
                 final DateTimeRange? picked = await showDateRangePicker(
-                  context: context,
+                  context: context, // Use outer screen context!
                   firstDate: DateTime(2000),
                   lastDate: DateTime(2100),
                   builder: (context, child) {
@@ -524,6 +552,18 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   final start = picked.start;
                   final end = picked.end.add(const Duration(days: 1)).subtract(const Duration(seconds: 1));
 
+                  // Calculate opening balance: sum of transactions before selected period
+                  double openingBalance = 0.0;
+                  for (var t in allTransactions) {
+                    if (t.date.isBefore(start)) {
+                      if (t.isCredit) {
+                        openingBalance -= t.amount;
+                      } else {
+                        openingBalance += t.amount;
+                      }
+                    }
+                  }
+
                   final filteredList = allTransactions.where((t) {
                     return t.date.isAfter(start.subtract(const Duration(seconds: 1))) &&
                         t.date.isBefore(end.add(const Duration(seconds: 1)));
@@ -532,9 +572,9 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
                   if (filteredList.isNotEmpty) {
                     // --- NEW LOGIC: Print vs Share for Filtered Data ---
                     if (isShare) {
-                      _sharePdfViaWhatsApp(filteredList);
+                      _sharePdfViaWhatsApp(filteredList, dateRange: picked, openingBalance: openingBalance);
                     } else {
-                      _generatePdf(filteredList);
+                      _generatePdf(filteredList, dateRange: picked, openingBalance: openingBalance);
                     }
                   } else {
                     if (mounted) {
@@ -550,7 +590,7 @@ class _CustomerDetailScreenState extends State<CustomerDetailScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text("Cancel"),
           ),
         ],
